@@ -483,3 +483,6 @@ $RECYCLE.BIN/
 
 # CodeBlast specific
 .codeblast-cache.json
+.agents/
+.agent/
+Instruc/

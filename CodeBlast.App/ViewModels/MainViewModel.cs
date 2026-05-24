@@ -543,6 +543,17 @@ public class MainViewModel : INotifyPropertyChanged
         { 
             selectedNodes = _selectedNodes.ToList(); 
         }
+
+        // NUEVO: Salida temprana (Early Return) si no hay nada seleccionado
+        if (selectedNodes.Count == 0)
+        {
+            RawTokenCount = 0;
+            OutputTokenCount = 0;
+            SelectedFileCount = 0;
+            Logger.Log("Zero files selected. Token counters reset to 0.", "DEBUG");
+            return; // Detenemos la ejecución aquí
+        }
+
         int totalRawTokens = 0;
         int totalWrapperTokens = 0;
         Logger.Log($"Starting token calculation for {selectedNodes.Count} files...");
