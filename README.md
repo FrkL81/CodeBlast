@@ -80,12 +80,23 @@ El resultado es un análisis profundo, fundamentado en la obra real y no en res�
 * 🎯 **Conteo Preciso de Tokens:** Integración nativa con `TiktokenSharp` (`cl100k_base`) para saber exactamente cuánto contexto consumirás antes de enviarlo al LLM.
 * 🛡️ **Exclusiones Inteligentes:** Soporte total para `.gitignore`, reglas globales (ej. `node_modules`, `bin/`) y reglas personalizadas vía `.codeblastignore`.
 * 📦 **Formatos Optimizados:** Exporta en un formato XML-Like (ideal para Claude) o Markdown (ideal para GPT/Gemini), incluyendo un mapa de árbol (File Map) del proyecto.
+* 📝 **Gestor de Prompts:** Crea, edita y reutiliza plantillas de instrucciones. Inyecta automáticamente contexto (nombre del proyecto, número de archivos, tokens, fecha) en tus prompts mediante variables como `{{ProjectName}}`, `{{FileCount}}`, `{{TokenCount}}` y `{{Date}}`. Configura la posición del prompt (antes o después del código) para maximizar la efectividad con tu LLM preferido.
 
 ---
 
 ## 📸 Interfaz de Usuario
 
+### Ventana Principal
+
 ![CodeBlast Main UI](assets/ui-main.png)
+
+La interfaz principal incluye el árbol de archivos, preview, barra de formato y — **nuevo en v1.1.0** — el selector de prompts y el botón para gestionar plantillas.
+
+### Gestor de Prompts
+
+![CodeBlast Prompt Manager](assets/ui-prompt-manager.png)
+
+El gestor de prompts permite crear, editar y organizar plantillas de instrucciones reutilizables, con soporte para variables dinámicas (`{{ProjectName}}`, `{{FileCount}}`, `{{TokenCount}}`, `{{Date}}`).
 
 ---
 
@@ -119,6 +130,7 @@ Desde aquí puedes:
 * **Activar/Desactivar el respeto al `.gitignore`**.
 * **Ocultar el archivo de caché:** Evita que el archivo `.codeblast-cache.json` ensucie tu output.
 * **Elegir el Formato de Salida:** Define si quieres envolver tu código en XML (`<file path="...">`) o Markdown (` ``` `).
+* **Posición del Prompt:** Define si la instrucción se inyecta antes (Top) o después (Bottom) del código generado.
 
 ### 4. Editor de `.codeblastignore`
 
@@ -128,7 +140,16 @@ Desde aquí puedes:
 
 Se abrirá un editor interno nativo donde puedes escribir reglas (soporta sintaxis Glob estándar como `*.suo`, `docs/`, etc.). Al guardar, CodeBlast recargará el proyecto automáticamente aplicando tus nuevas reglas.
 
-### 5. Generar y Exportar
+### 5. Selector de Prompts y Gestor
+
+En la barra inferior, entre los botones de formato y los de exportación, encontrarás el nuevo **selector de prompts**:
+
+* **ComboBox "Instrucción":** Selecciona una plantilla de prompt para inyectar junto al código generado. La selección se guarda en tu configuración.
+* **Botón ✏️ "Gestionar":** Abre el **Gestor de Prompts**, donde puedes crear, editar, eliminar y restaurar plantillas. Usa variables como `{{ProjectName}}`, `{{FileCount}}`, `{{TokenCount}}` y `{{Date}}` para inyectar contexto dinámico.
+
+> **Nota:** Si no seleccionas ninguna plantilla (o eliges "--- Sin instrucción ---"), el código se exporta sin modificar, igual que en versiones anteriores.
+
+### 6. Generar y Exportar
 
 En la barra inferior, selecciona qué deseas incluir:
 

@@ -25,9 +25,13 @@ public partial class MainWindow : Window
         StateChanged += (_, _) => UpdateMaxRestoreIcon();
     }
 
-    private void MainWindow_Loaded(object sender, RoutedEventArgs e)
+    private async void MainWindow_Loaded(object sender, RoutedEventArgs e)
     {
         _viewModel = DataContext as MainViewModel;
+        if (_viewModel != null)
+        {
+            await _viewModel.InitializeAsync(); // NUEVO
+        }
     }
 
     private void TitleBar_MouseLeftButtonDown(object sender, System.Windows.Input.MouseButtonEventArgs e)
@@ -310,6 +314,24 @@ public partial class MainWindow : Window
 
             WPFMessageBox.Show($"Archivo exportado correctamente como .{ext}", "CodeBlast",
                 WPFMessageBoxButton.OK, WPFMessageBoxImage.Information);
+        }
+    }
+
+    private void ManagePrompts_Click(object sender, RoutedEventArgs e)
+    {
+        if (_viewModel == null) return;
+
+        var promptWindow = new PromptManagerWindow(_viewModel.PromptRepository)
+        {
+            Owner = this
+        };
+        
+        promptWindow.ShowDialog();
+        
+        // Refrescar la selección actual si fue eliminada
+        if (_viewModel.SelectedPrompt != null && !_viewModel.Prompts.Contains(_viewModel.SelectedPrompt))
+        {
+            _viewModel.SelectedPrompt = null;
         }
     }
 

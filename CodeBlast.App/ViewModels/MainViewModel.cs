@@ -19,6 +19,10 @@ public class MainViewModel : INotifyPropertyChanged
     private readonly GitIgnoreParser _gitIgnoreParser;
     private readonly CustomRulesService _customRulesService;
     private readonly ExclusionEngine _exclusionEngine;
+    private readonly PromptRepository _promptRepository;
+    public PromptRepository PromptRepository => _promptRepository;
+    private PromptTemplate? _selectedPrompt;
+    private ObservableCollection<PromptTemplate> _prompts = new();
 
     private bool _respectGitIgnore = true;
     private bool _isLoading;
@@ -111,6 +115,30 @@ public class MainViewModel : INotifyPropertyChanged
         set { _isLoading = value; OnPropertyChanged(nameof(IsLoading)); }
     }
 
+    public ObservableCollection<PromptTemplate> Prompts
+    {
+        get => _prompts;
+        set { _prompts = value; OnPropertyChanged(nameof(Prompts)); }
+    }
+
+    public PromptTemplate? SelectedPrompt
+    {
+        get => _selectedPrompt;
+        set 
+        { 
+            _selectedPrompt = value; 
+            OnPropertyChanged(nameof(SelectedPrompt)); 
+            
+            // Guardar en la configuración si cambia
+            if (value != null)
+            {
+                var settings = _settingsService.LoadSettings();
+                settings.SelectedPromptId = value.Id;
+                _settingsService.SaveSettings(settings);
+            }
+        }
+    }
+
     private const int PreviewMaxChars = 20_000;
     private const int PreviewMaxLines = 300;
 
@@ -121,6 +149,7 @@ public class MainViewModel : INotifyPropertyChanged
         _customRulesService = new CustomRulesService();
         _exclusionEngine = new ExclusionEngine(_gitIgnoreParser, _customRulesService);
         _exclusionEngine.SetRespectGitIgnore(_respectGitIgnore);
+        _promptRepository = new PromptRepository();
     }
 
     public bool RespectGitIgnore
@@ -222,6 +251,31 @@ public class MainViewModel : INotifyPropertyChanged
             IsLoading = false;
             System.Windows.MessageBox.Show($"Ocurrió un error al abrir la carpeta: {ex.Message}", "Error fatal", System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Error);
         }
+    }
+
+    public async Task InitializeAsync()
+    {
+        await _promptRepository.LoadAsync();
+        Prompts = _promptRepository.GetPrompts();
+
+        var settings = _settingsService.LoadSettings();
+        if (!string.IsNullOrEmpty(settings.SelectedPromptId))
+        {
+            SelectedPrompt = Prompts.FirstOrDefault(p => p.Id == settings.SelectedPromptId);
+        }
+    }
+
+    private string ProcessPromptTemplate(string content)
+    {
+        if (string.IsNullOrWhiteSpace(content)) return string.Empty;
+
+        var projName = string.IsNullOrEmpty(ProjectPath) ? "Proyecto Desconocido" : Path.GetFileName(ProjectPath);
+        
+        return content
+            .Replace("{{ProjectName}}", projName)
+            .Replace("{{FileCount}}", SelectedFileCount.ToString("N0"))
+            .Replace("{{TokenCount}}", RawTokenCount.ToString("N0"))
+            .Replace("{{Date}}", DateTime.Now.ToString("yyyy-MM-dd"));
     }
 
     private void SubscribeToAllNodes(FileNode node)
@@ -464,14 +518,35 @@ public class MainViewModel : INotifyPropertyChanged
         var builder = new PayloadBuilder(mode, projectName);
         
         var settings = _settingsService.LoadSettings();
+        
+        // 1. Obtener el Payload crudo
+        string payload;
         if (settings.OutputFormat.Equals("Markdown", StringComparison.OrdinalIgnoreCase))
         {
-            // Usa el generador de Markdown si está configurado así
-            return await builder.BuildMarkdownAsync(selectedNodes);
+            payload = await builder.BuildMarkdownAsync(selectedNodes);
         }
+        else
+        {
+            payload = await builder.BuildAsync(selectedNodes);
+        }
+
+        // 2. Si no hay prompt seleccionado, devolver el payload limpio
+        if (SelectedPrompt == null || string.IsNullOrWhiteSpace(SelectedPrompt.Content))
+        {
+            return payload;
+        }
+
+        // 3. Procesar e inyectar el prompt
+        var processedPrompt = ProcessPromptTemplate(SelectedPrompt.Content);
         
-        // Por defecto, usa XML-Like
-        return await builder.BuildAsync(selectedNodes);
+        if (settings.PromptInjectionPosition == "Bottom")
+        {
+            return $"{payload}\n\n{processedPrompt}";
+        }
+        else // Default a "Top"
+        {
+            return $"{processedPrompt}\n\n{payload}";
+        }
     }
 
     public async Task<string> GenerateMarkdownAsync()

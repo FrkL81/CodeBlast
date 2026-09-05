@@ -27,6 +27,10 @@ public partial class SettingsWindow : Window
         FormatMdRadio.IsChecked = _settings.OutputFormat == "Markdown";
         FormatXmlRadio.IsChecked = _settings.OutputFormat != "Markdown";
 
+        // NUEVO: Cargar posición del prompt
+        PosBottomRadio.IsChecked = _settings.PromptInjectionPosition == "Bottom";
+        PosTopRadio.IsChecked = _settings.PromptInjectionPosition != "Bottom";
+
         // Deshabilitar el botón si no hay un proyecto abierto
         if (string.IsNullOrEmpty(_projectPath))
         {
@@ -79,6 +83,9 @@ public partial class SettingsWindow : Window
             _settings.OutputFormat = newFormat;
             RequiresRescan = true; // Esto recargará el proyecto y recalculará los tokens exactos
         }
+
+        // NUEVO: Guardar posición del prompt
+        _settings.PromptInjectionPosition = PosBottomRadio.IsChecked == true ? "Bottom" : "Top";
 
         _settingsService.SaveSettings(_settings);
         

@@ -114,4 +114,6 @@ public class AppSettings
     public string SelectedModel { get; set; } = "Claude 3.5 / 3.7";
     public int ContextLimit { get; set; } = 200000;
     public double SplitterPosition { get; set; } = 0.35;
+    public string SelectedPromptId { get; set; } = string.Empty;
+    public string PromptInjectionPosition { get; set; } = "Top"; // Valores permitidos: "Top" o "Bottom"
 }
