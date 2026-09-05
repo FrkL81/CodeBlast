@@ -92,12 +92,6 @@ El resultado es un análisis profundo, fundamentado en la obra real y no en res�
 
 La interfaz principal incluye el árbol de archivos, preview, barra de formato y — **nuevo en v1.1.0** — el selector de prompts y el botón para gestionar plantillas.
 
-### Gestor de Prompts
-
-![CodeBlast Prompt Manager](assets/ui-prompt-manager.png)
-
-El gestor de prompts permite crear, editar y organizar plantillas de instrucciones reutilizables, con soporte para variables dinámicas (`{{ProjectName}}`, `{{FileCount}}`, `{{TokenCount}}`, `{{Date}}`).
-
 ---
 
 ## 📚 Manual de Usuario
@@ -146,6 +140,8 @@ En la barra inferior, entre los botones de formato y los de exportación, encont
 
 * **ComboBox "Instrucción":** Selecciona una plantilla de prompt para inyectar junto al código generado. La selección se guarda en tu configuración.
 * **Botón ✏️ "Gestionar":** Abre el **Gestor de Prompts**, donde puedes crear, editar, eliminar y restaurar plantillas. Usa variables como `{{ProjectName}}`, `{{FileCount}}`, `{{TokenCount}}` y `{{Date}}` para inyectar contexto dinámico.
+
+![CodeBlast Prompt Manager](assets/ui-prompt-manager.png)
 
 > **Nota:** Si no seleccionas ninguna plantilla (o eliges "--- Sin instrucción ---"), el código se exporta sin modificar, igual que en versiones anteriores.
 
