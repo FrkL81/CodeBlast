@@ -7,6 +7,13 @@ using DotNet.Globbing;
 
 namespace CodeBlast.Core.Services;
 
+public enum IgnoreMatch
+{
+    None,     // Ninguna regla coincidió
+    Ignore,   // La última regla coincidente excluyó la ruta
+    Unignore  // La última regla coincidente re-incluyó la ruta (!patrón)
+}
+
 public class GitIgnoreParser
 {
     private readonly List<IgnoreRule> _rules = new();
@@ -16,14 +23,28 @@ public class GitIgnoreParser
         ".git", "node_modules", "bin", "obj", "dist", "build", ".vs", "__pycache__"
     };
 
-    private record IgnoreRule(Glob GlobPattern, bool IsNegation, bool IsDirectoryOnly);
+    private record IgnoreRule(
+        Glob GlobPattern,
+        bool IsNegation,
+        bool IsDirectoryOnly,
+        string RawPattern,
+        string GlobString,
+        Glob? DescendantGlobPattern = null);
 
-    public async Task LoadFromDirectoryAsync(string rootPath)
+    public Task LoadFromDirectoryAsync(string rootPath)
+        => LoadFromDirectoryAsync(rootPath, ".gitignore", ".codeblastignore");
+
+    public async Task LoadFromDirectoryAsync(string rootPath, params string[] fileNames)
     {
         _rules.Clear();
-        var ignoreFiles = FindIgnoreFiles(rootPath);
+        if (fileNames == null || fileNames.Length == 0) return;
 
-        var tasks = ignoreFiles.Select(async file => 
+        var ignoreFiles = FindIgnoreFiles(rootPath, fileNames)
+            .OrderBy(f => GetDepth(rootPath, f))
+            .ThenBy(f => f, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        var tasks = ignoreFiles.Select(async file =>
         {
             var basePath = Path.GetDirectoryName(file)!;
             var lines = await File.ReadAllLinesAsync(file);
@@ -38,14 +59,15 @@ public class GitIgnoreParser
             {
                 var trimmed = line.Trim();
                 if (string.IsNullOrEmpty(trimmed) || trimmed.StartsWith('#')) continue;
-                
+
                 var isNegation = trimmed.StartsWith('!');
                 var rawPattern = isNegation ? trimmed[1..] : trimmed;
-                
+
                 // Normalizar backslashes (Windows) a forward slashes
                 rawPattern = rawPattern.Replace('\\', '/');
                 var isDirectoryOnly = rawPattern.EndsWith('/');
                 if (isDirectoryOnly) rawPattern = rawPattern.TrimEnd('/');
+                if (string.IsNullOrEmpty(rawPattern)) continue;
 
                 // Generar el patrón Glob
                 string globString;
@@ -71,35 +93,133 @@ public class GitIgnoreParser
                     globString = relativeBase + "/" + globString;
                 }
 
-                try 
+                try
                 {
                     var glob = Glob.Parse(globString);
-                    _rules.Add(new IgnoreRule(glob, isNegation, isDirectoryOnly));
+                    // Semántica real de Git: "dir/" también excluye/incluye todo lo descendiente
+                    var descendantGlob = isDirectoryOnly ? Glob.Parse(globString + "/**") : null;
+                    _rules.Add(new IgnoreRule(glob, isNegation, isDirectoryOnly, rawPattern, globString, descendantGlob));
                 }
                 catch { /* Ignorar patrones malformados */ }
             }
         }
     }
 
-    public bool IsIgnored(string fullPath, string relativePath, bool isDirectory)
+    public IgnoreMatch Evaluate(string relativePath, bool isDirectory)
     {
         var normalizedPath = relativePath.Replace('\\', '/');
-        bool ignored = false;
+        var result = IgnoreMatch.None;
 
         foreach (var rule in _rules)
         {
-            if (rule.IsDirectoryOnly && !isDirectory) continue;
-
-            if (rule.GlobPattern.IsMatch(normalizedPath))
+            bool matched;
+            if (rule.IsDirectoryOnly)
             {
-                ignored = !rule.IsNegation;
+                // Un archivo llamado "build" no coincide con "build/", pero "build/output.dll" sí
+                matched = (isDirectory && rule.GlobPattern.IsMatch(normalizedPath))
+                    || (rule.DescendantGlobPattern != null && rule.DescendantGlobPattern.IsMatch(normalizedPath));
+            }
+            else
+            {
+                matched = rule.GlobPattern.IsMatch(normalizedPath);
+            }
+
+            if (matched)
+            {
+                result = rule.IsNegation ? IgnoreMatch.Unignore : IgnoreMatch.Ignore;
             }
         }
 
-        return ignored;
+        return result;
     }
 
-    private static List<string> FindIgnoreFiles(string rootPath)
+    public bool IsIgnored(string fullPath, string relativePath, bool isDirectory)
+        => Evaluate(relativePath, isDirectory) == IgnoreMatch.Ignore;
+
+    /// <summary>
+    /// Indica si existe alguna regla de negación (!) cuyo patrón pueda afectar al directorio
+    /// indicado o a una ruta descendiente de él. Se comparan segmentos de ruta normalizados
+    /// ("/" como separador, sin "/" inicial ni final), donde "**" absorbe cualquier cantidad
+    /// de segmentos y "*"/"?" coinciden con un segmento cualquiera.
+    /// </summary>
+    public bool HasNegationUnder(string relativeDirPath, bool allowUnanchored = true)
+    {
+        var normalizedDir = relativeDirPath.Replace('\\', '/').Trim('/');
+        if (string.IsNullOrEmpty(normalizedDir)) return false;
+
+        var dirSegments = normalizedDir.Split('/', StringSplitOptions.RemoveEmptyEntries);
+
+        foreach (var rule in _rules)
+        {
+            if (!rule.IsNegation) continue;
+
+            var globString = rule.GlobString.Replace('\\', '/').Trim('/');
+
+            // Cuando el directorio está excluido globalmente, las negaciones no ancladas
+            // ("**/...") no deben forzar el descenso en carpetas de dependencias/compilación,
+            // salvo que el primer segmento coincida literalmente con la ruta evaluada.
+            if (!allowUnanchored && globString.StartsWith("**/", StringComparison.Ordinal))
+            {
+                var firstSegment = globString[3..]
+                    .Split('/', StringSplitOptions.RemoveEmptyEntries)
+                    .FirstOrDefault();
+                if (string.IsNullOrEmpty(firstSegment)
+                    || firstSegment.Contains('*') || firstSegment.Contains('?')
+                    || !dirSegments.Any(s => s.Equals(firstSegment, StringComparison.OrdinalIgnoreCase)))
+                {
+                    continue;
+                }
+            }
+
+            var globSegments = globString.Split('/', StringSplitOptions.RemoveEmptyEntries);
+
+            if (CanMatchUnder(globSegments, dirSegments))
+                return true;
+        }
+
+        return false;
+    }
+
+    private static bool CanMatchUnder(string[] globSegments, string[] dirSegments)
+        => MatchFrom(globSegments, dirSegments, 0, 0, freeTail: true);
+
+    /// <summary>
+    /// Determina si los segmentos del glob pueden coincidir con dirSegments seguidos de
+    /// cualquier cantidad de segmentos descendientes (freeTail = true desde dirSegments.Length).
+    /// </summary>
+    private static bool MatchFrom(string[] globSegments, string[] dirSegments, int gi, int di, bool freeTail)
+    {
+        if (gi == globSegments.Length) return true;
+
+        var segment = globSegments[gi];
+        if (segment == "**")
+        {
+            if (MatchFrom(globSegments, dirSegments, gi + 1, di, freeTail)) return true;
+            if (di < dirSegments.Length)
+                return MatchFrom(globSegments, dirSegments, gi, di + 1, freeTail);
+            return false;
+        }
+
+        if (di < dirSegments.Length)
+        {
+            if (SegmentMatches(segment, dirSegments[di]))
+                return MatchFrom(globSegments, dirSegments, gi + 1, di + 1, freeTail);
+            return false;
+        }
+
+        // Más allá del directorio: los segmentos descendientes son libres,
+        // por lo que cualquier segmento restante del glob puede consumirse.
+        return freeTail && MatchFrom(globSegments, dirSegments, gi + 1, di, freeTail);
+    }
+
+    private static bool SegmentMatches(string pattern, string value)
+    {
+        if (pattern == "*" || pattern == "?") return true;
+        return pattern.Equals(value, StringComparison.OrdinalIgnoreCase)
+            || pattern.Contains('*') || pattern.Contains('?');
+    }
+
+    private static List<string> FindIgnoreFiles(string rootPath, string[] fileNames)
     {
         var ignoreFiles = new List<string>();
         var pending = new Stack<string>();
@@ -114,8 +234,7 @@ public class GitIgnoreParser
                 foreach (var file in Directory.EnumerateFiles(directory))
                 {
                     var fileName = Path.GetFileName(file);
-                    if (fileName.Equals(".gitignore", StringComparison.OrdinalIgnoreCase) ||
-                        fileName.Equals(".codeblastignore", StringComparison.OrdinalIgnoreCase))
+                    if (fileNames.Any(name => fileName.Equals(name, StringComparison.OrdinalIgnoreCase)))
                     {
                         ignoreFiles.Add(file);
                     }
@@ -139,6 +258,12 @@ public class GitIgnoreParser
         }
 
         return ignoreFiles;
+    }
+
+    private static int GetDepth(string rootPath, string file)
+    {
+        var relativeDir = GetRelativePath(rootPath, Path.GetDirectoryName(file) ?? rootPath).Replace('\\', '/');
+        return string.IsNullOrEmpty(relativeDir) ? 0 : relativeDir.Split('/', StringSplitOptions.RemoveEmptyEntries).Length;
     }
 
     private static string GetRelativePath(string rootPath, string fullPath)

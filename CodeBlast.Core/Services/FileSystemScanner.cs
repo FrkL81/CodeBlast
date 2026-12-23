@@ -28,7 +28,11 @@ public class FileSystemScanner
         return rootNodes;
     }
 
-    private async Task ScanDirectoryAsync(string directoryPath, FileNode? parentNode, BulkObservableCollection<FileNode> nodes)
+    private async Task ScanDirectoryAsync(
+        string directoryPath,
+        FileNode? parentNode,
+        BulkObservableCollection<FileNode> nodes,
+        bool ancestorExcluded = false)
     {
         try
         {
@@ -52,7 +56,8 @@ public class FileSystemScanner
                 var relativePath = GetRelativePath(_rootPath, file);
                 var isExcluded = _exclusionEngine.IsExcluded(file, relativePath, false);
                 
-                // NUEVO: Early exit absoluto. Si está excluido, no existe para CodeBlast.
+                // Early exit absoluto: si está excluido (incluyendo bajo un ancestro excluido
+                // por el que se descendió por negaciones), no existe para CodeBlast.
                 if (isExcluded) continue;
                 
                 var isBinaryFast = BinaryDetector.IsBinaryByExtension(file);
@@ -74,15 +79,38 @@ public class FileSystemScanner
             }
 
             // Procesar directorios
-            var subTasks = new List<(FileNode Node, string Path)>();
+            var subTasks = new List<(FileNode Node, string Path, bool AncestorExcluded)>();
             foreach (var subdir in subDirPaths)
             {
                 var dirName = Path.GetFileName(subdir);
+                if (dirName == ".git") continue;
+
                 var relativePath = GetRelativePath(_rootPath, subdir);
                 var isExcluded = _exclusionEngine.IsExcluded(subdir, relativePath, true);
 
-                if (dirName == ".git" || isExcluded) 
-                    continue; // NUEVO: No creamos el nodo ni lo añadimos a la recursión
+                if (isExcluded)
+                {
+                    // Solo descender si puede haber negaciones (!) debajo que rescaten rutas.
+                    if (!_exclusionEngine.ShouldTraverseDirectory(subdir, relativePath))
+                        continue;
+
+                    var tempNode = new FileNode
+                    {
+                        Name = dirName,
+                        FullPath = subdir,
+                        RelativePath = relativePath,
+                        IsDirectory = true,
+                        IsExcluded = false,
+                        Parent = parentNode
+                    };
+
+                    await ScanDirectoryAsync(subdir, tempNode, tempNode.Children, ancestorExcluded: true);
+
+                    // Evitar mostrar carpetas ignoradas vacías en el árbol
+                    if (tempNode.Children.Count > 0)
+                        currentLevelNodes.Add(tempNode);
+                    continue;
+                }
 
                 var dirNode = new FileNode
                 {
@@ -95,7 +123,9 @@ public class FileSystemScanner
                 };
 
                 currentLevelNodes.Add(dirNode);
-                subTasks.Add((dirNode, subdir));
+                // El directorio dejó de estar excluido (p. ej. rescatado por !Instruc/):
+                // sus descendientes ya no arrastran un ancestro excluido.
+                subTasks.Add((dirNode, subdir, AncestorExcluded: false));
             }
 
             nodes.AddRange(currentLevelNodes);
@@ -103,7 +133,8 @@ public class FileSystemScanner
             // Recursión paralela real usando el ThreadPool
             if (subTasks.Count > 0)
             {
-                await Task.WhenAll(subTasks.Select(t => Task.Run(() => ScanDirectoryAsync(t.Path, t.Node, t.Node.Children))));
+                await Task.WhenAll(subTasks.Select(t =>
+                    Task.Run(() => ScanDirectoryAsync(t.Path, t.Node, t.Node.Children, t.AncestorExcluded))));
             }
             Logger.Log($"Completed directory scan: {directoryPath}");
         }

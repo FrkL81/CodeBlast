@@ -10,17 +10,21 @@ public partial class SettingsWindow : Window
     private readonly string _projectPath;
 
     public bool RespectGitIgnore { get; private set; }
+    public bool RespectCodeBlastIgnore { get; private set; }
     public bool RequiresRescan { get; private set; }
 
-    public SettingsWindow(bool currentRespectGitIgnore, string projectPath)
+    public SettingsWindow(bool currentRespectGitIgnore, bool currentRespectCodeBlastIgnore, string projectPath)
     {
         InitializeComponent();
         _settingsService = new SettingsService();
         _settings = _settingsService.LoadSettings();
         _projectPath = projectPath;
-        
-        RespectGitIgnore = currentRespectGitIgnore;
-        RespectGitIgnoreCheckBox.IsChecked = currentRespectGitIgnore;
+
+        // Cargar ambos valores desde la configuración persistida
+        RespectGitIgnore = _settings.RespectGitIgnore;
+        RespectCodeBlastIgnore = _settings.RespectCodeBlastIgnore;
+        RespectGitIgnoreCheckBox.IsChecked = RespectGitIgnore;
+        RespectCodeBlastIgnoreCheckBox.IsChecked = RespectCodeBlastIgnore;
         ExcludeCacheCheckBox.IsChecked = _settings.ExcludeCacheFile;
 
         // Cargar formato actual
@@ -68,12 +72,16 @@ public partial class SettingsWindow : Window
     private void Save_Click(object sender, RoutedEventArgs e)
     {
         var newRespectGitIgnore = RespectGitIgnoreCheckBox.IsChecked == true;
-        if (RespectGitIgnore != newRespectGitIgnore)
+        var newRespectCodeBlastIgnore = RespectCodeBlastIgnoreCheckBox.IsChecked == true;
+        if (RespectGitIgnore != newRespectGitIgnore || RespectCodeBlastIgnore != newRespectCodeBlastIgnore)
         {
-            RespectGitIgnore = newRespectGitIgnore;
             RequiresRescan = true;
         }
+        RespectGitIgnore = newRespectGitIgnore;
+        RespectCodeBlastIgnore = newRespectCodeBlastIgnore;
 
+        _settings.RespectGitIgnore = newRespectGitIgnore;
+        _settings.RespectCodeBlastIgnore = newRespectCodeBlastIgnore;
         _settings.ExcludeCacheFile = ExcludeCacheCheckBox.IsChecked == true;
         
         // Guardar nuevo formato y forzar recálculo si cambió

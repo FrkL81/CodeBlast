@@ -103,7 +103,10 @@ public partial class MainWindow : Window
     {
         if (_viewModel == null) return;
 
-        var settingsWindow = new SettingsWindow(_viewModel.RespectGitIgnore, _viewModel.ProjectPath)
+        var settingsWindow = new SettingsWindow(
+            _viewModel.RespectGitIgnore,
+            _viewModel.RespectCodeBlastIgnore,
+            _viewModel.ProjectPath)
         {
             Owner = this
         };
@@ -111,6 +114,7 @@ public partial class MainWindow : Window
         if (settingsWindow.ShowDialog() == true)
         {
             _viewModel.RespectGitIgnore = settingsWindow.RespectGitIgnore;
+            _viewModel.RespectCodeBlastIgnore = settingsWindow.RespectCodeBlastIgnore;
 
             if (settingsWindow.RequiresRescan && !string.IsNullOrEmpty(_viewModel.ProjectPath))
             {

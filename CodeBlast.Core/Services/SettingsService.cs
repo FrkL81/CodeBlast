@@ -102,6 +102,8 @@ public class AppSettings
     public bool ShowTokensInTree { get; set; } = true;
     public int RecentProjectsCount { get; set; } = 10;
     public bool ExcludeCacheFile { get; set; } = true;
+    public bool RespectGitIgnore { get; set; } = true;
+    public bool RespectCodeBlastIgnore { get; set; } = true;
     public List<string> GlobalExclusions { get; set; } = new()
     {
         "node_modules/", ".git/", "bin/", "obj/", "dist/", "build/", ".vs/", 

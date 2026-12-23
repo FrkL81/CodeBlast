@@ -41,29 +41,53 @@ public class CustomRulesService
         foreach (var rule in newRules)
         {
             if (string.IsNullOrWhiteSpace(rule)) continue;
-            
+
             _rawRules.Add(rule);
 
             // Normalizar para DotNet.Glob
             var pattern = rule.Trim().Replace('\\', '/');
-            
-            // Si es un patrón simple sin slashes (ej. "*.min.js" o "bin"), aplicarlo recursivamente
-            if (!pattern.Contains('/'))
-            {
-                pattern = "**/" + pattern;
-            }
-            // Si es un directorio explícito (ej. "node_modules/"), asegurar que atrape el contenido
-            else if (pattern.EndsWith('/'))
-            {
-                pattern += "**";
-            }
+            if (string.IsNullOrEmpty(pattern)) continue;
 
-            try
+            var anchored = pattern.StartsWith('/');
+            if (anchored) pattern = pattern[1..];
+
+            var isDirectory = pattern.EndsWith('/');
+            var trimmed = isDirectory ? pattern.TrimEnd('/') : pattern;
+            if (string.IsNullOrEmpty(trimmed)) continue;
+
+            if (anchored)
             {
-                _parsedRules.Add(Glob.Parse(pattern));
+                // Anclada a la raíz: directorio => {dir} y {dir}/**
+                AddGlob(trimmed);
+                if (isDirectory) AddGlob(trimmed + "/**");
             }
-            catch { /* Ignorar reglas malformadas */ }
+            else if (isDirectory && !trimmed.Contains('/'))
+            {
+                // Directorio sin ruta (ej. "bin/"): aplicar en raíz y en cualquier subproyecto
+                AddGlob("**/" + trimmed);
+                AddGlob("**/" + trimmed + "/**");
+            }
+            else if (!trimmed.Contains('/'))
+            {
+                // Patrón simple sin slashes (ej. "*.min.js"): aplicar recursivamente
+                AddGlob("**/" + trimmed);
+            }
+            else
+            {
+                // Ruta con '/' interno (ej. "docs/temp/")
+                AddGlob(trimmed);
+                if (isDirectory) AddGlob(trimmed + "/**");
+            }
         }
+    }
+
+    private void AddGlob(string pattern)
+    {
+        try
+        {
+            _parsedRules.Add(Glob.Parse(pattern));
+        }
+        catch { /* Ignorar reglas malformadas */ }
     }
 
     public bool IsExcluded(string relativePath, bool isDirectory)
