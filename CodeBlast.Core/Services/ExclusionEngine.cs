@@ -1,7 +1,4 @@
 using System;
-using System.Collections.Generic;
-using System.IO;
-using System.Linq;
 using CodeBlast.Core.Models;
 
 namespace CodeBlast.Core.Services;
@@ -9,12 +6,23 @@ namespace CodeBlast.Core.Services;
 public class ExclusionEngine
 {
     private readonly GitIgnoreParser _gitIgnoreParser;
+    private readonly GitIgnoreParser _codeBlastIgnoreParser;
     private readonly CustomRulesService _customRulesService;
     private bool _respectGitIgnore = true;
+    private bool _respectCodeBlastIgnore = true;
 
     public ExclusionEngine(GitIgnoreParser gitIgnoreParser, CustomRulesService customRulesService)
+        : this(gitIgnoreParser, new GitIgnoreParser(), customRulesService)
+    {
+    }
+
+    public ExclusionEngine(
+        GitIgnoreParser gitIgnoreParser,
+        GitIgnoreParser codeBlastIgnoreParser,
+        CustomRulesService customRulesService)
     {
         _gitIgnoreParser = gitIgnoreParser;
+        _codeBlastIgnoreParser = codeBlastIgnoreParser;
         _customRulesService = customRulesService;
     }
 
@@ -23,17 +31,45 @@ public class ExclusionEngine
         _respectGitIgnore = value;
     }
 
+    public void SetRespectCodeBlastIgnore(bool value)
+    {
+        _respectCodeBlastIgnore = value;
+    }
+
     public bool IsExcluded(string fullPath, string relativePath, bool isDirectory)
     {
-        // Revisar primero .gitignore y .codeblastignore
-        // Ahora pasamos relativePath que requiere la nueva firma
-        if (_respectGitIgnore && _gitIgnoreParser.IsIgnored(fullPath, relativePath, isDirectory))
-            return true;
+        bool excluded = false;
+        IgnoreMatch cbMatch = IgnoreMatch.None;
 
-        // Revisar reglas globales y locales de CodeBlast
-        if (_customRulesService.IsExcluded(relativePath, isDirectory))
-            return true;
+        // 1. .gitignore
+        if (_respectGitIgnore)
+        {
+            var gitMatch = _gitIgnoreParser.Evaluate(relativePath, isDirectory);
+            if (gitMatch == IgnoreMatch.Ignore) excluded = true;
+            else if (gitMatch == IgnoreMatch.Unignore) excluded = false;
+        }
 
+        // 2. .codeblastignore (se evalúa después: ! puede rescatar rutas de .gitignore)
+        if (_respectCodeBlastIgnore)
+        {
+            cbMatch = _codeBlastIgnoreParser.Evaluate(relativePath, isDirectory);
+            if (cbMatch == IgnoreMatch.Ignore) excluded = true;
+            else if (cbMatch == IgnoreMatch.Unignore) excluded = false;
+        }
+
+        // 3. GlobalExclusions / reglas locales, salvo negación explícita en .codeblastignore
+        if (cbMatch != IgnoreMatch.Unignore && _customRulesService.IsExcluded(relativePath, isDirectory))
+        {
+            return true;
+        }
+
+        return excluded;
+    }
+
+    public bool ShouldTraverseDirectory(string fullPath, string relativePath)
+    {
+        if (!IsExcluded(fullPath, relativePath, true)) return true;
+        if (_respectCodeBlastIgnore && _codeBlastIgnoreParser.HasNegationUnder(relativePath)) return true;
         return false;
     }
 }

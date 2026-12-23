@@ -378,7 +378,7 @@
                     
                     <TextBlock Text="{Binding OutputTokenCount, StringFormat='{}Total Output: {0:N0} tokens'}" 
                                Foreground="#6E6EFF" FontSize="13" FontWeight="SemiBold"
-                               ToolTip="Tokens totales incluyendo el File Map y las etiquetas (estimación cl100k_base / GPT-4). Puede variar ligeramente en Gemini o Claude."/>
+                               ToolTip="Tokens totales incluyendo File Map, etiquetas e instrucción seleccionada (estimación cl100k_base / GPT-4). Puede variar ligeramente en Gemini o Claude."/>
                     
                     <!-- Barra de progreso de carga -->
                     <ProgressBar x:Name="LoadingProgressBar"

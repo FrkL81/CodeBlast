@@ -78,11 +78,34 @@ public class FileSystemScanner
             foreach (var subdir in subDirPaths)
             {
                 var dirName = Path.GetFileName(subdir);
+                if (dirName == ".git") continue;
+
                 var relativePath = GetRelativePath(_rootPath, subdir);
                 var isExcluded = _exclusionEngine.IsExcluded(subdir, relativePath, true);
 
-                if (dirName == ".git" || isExcluded) 
-                    continue; // NUEVO: No creamos el nodo ni lo añadimos a la recursión
+                if (isExcluded)
+                {
+                    // Solo descender si puede haber negaciones (!) debajo que rescaten rutas.
+                    if (!_exclusionEngine.ShouldTraverseDirectory(subdir, relativePath))
+                        continue;
+
+                    var tempNode = new FileNode
+                    {
+                        Name = dirName,
+                        FullPath = subdir,
+                        RelativePath = relativePath,
+                        IsDirectory = true,
+                        IsExcluded = false,
+                        Parent = parentNode
+                    };
+
+                    await ScanDirectoryAsync(subdir, tempNode, tempNode.Children);
+
+                    // Evitar mostrar carpetas ignoradas vacías en el árbol
+                    if (tempNode.Children.Count > 0)
+                        currentLevelNodes.Add(tempNode);
+                    continue;
+                }
 
                 var dirNode = new FileNode
                 {

@@ -58,5 +58,75 @@ public class GitIgnoreParserTests : IDisposable
         Assert.False(parser.IsIgnored("x", $"{skippedDir}/Program.cs", isDirectory: false));
     }
 
+    [Fact]
+    public async Task LoadFromDirectoryAsync_WithSpecificFileName_LoadsOnlyThatFile()
+    {
+        _folder.CreateFile(".gitignore", "*.log\n");
+        _folder.CreateFile(".codeblastignore", "*.tmp\n");
+
+        var gitParser = new GitIgnoreParser();
+        await gitParser.LoadFromDirectoryAsync(_folder.Path, ".gitignore");
+        Assert.True(gitParser.IsIgnored("x", "a.log", isDirectory: false));
+        Assert.False(gitParser.IsIgnored("x", "a.tmp", isDirectory: false));
+
+        var cbParser = new GitIgnoreParser();
+        await cbParser.LoadFromDirectoryAsync(_folder.Path, ".codeblastignore");
+        Assert.True(cbParser.IsIgnored("x", "a.tmp", isDirectory: false));
+        Assert.False(cbParser.IsIgnored("x", "a.log", isDirectory: false));
+    }
+
+    [Fact]
+    public async Task Evaluate_ReturnsNone_Ignore_And_Unignore()
+    {
+        _folder.CreateFile(".codeblastignore", "*.log\n!important.log\n");
+
+        var parser = new GitIgnoreParser();
+        await parser.LoadFromDirectoryAsync(_folder.Path, ".codeblastignore");
+
+        Assert.Equal(IgnoreMatch.None, parser.Evaluate("Program.cs", isDirectory: false));
+        Assert.Equal(IgnoreMatch.Ignore, parser.Evaluate("debug.log", isDirectory: false));
+        Assert.Equal(IgnoreMatch.Unignore, parser.Evaluate("important.log", isDirectory: false));
+    }
+
+    [Fact]
+    public async Task LoadFromDirectoryAsync_NestedRulesPrecedeRootRules()
+    {
+        _folder.CreateFile(".gitignore", "!keep.cs\n");
+        _folder.CreateFile("src/.gitignore", "keep.cs\n");
+
+        var parser = new GitIgnoreParser();
+        await parser.LoadFromDirectoryAsync(_folder.Path, ".gitignore");
+
+        Assert.Equal(IgnoreMatch.Unignore, parser.Evaluate("keep.cs", isDirectory: false));
+        Assert.Equal(IgnoreMatch.Ignore, parser.Evaluate("src/keep.cs", isDirectory: false));
+    }
+
+    [Theory]
+    [InlineData("!Instruc/")]
+    [InlineData("!Instruc/_Reportes/Reporte.md")]
+    [InlineData("!**/Instruc/**")]
+    public async Task HasNegationUnder_TrueForNegationsTargetingDirOrDescendants(string pattern)
+    {
+        _folder.CreateFile(".codeblastignore", pattern + "\n");
+
+        var parser = new GitIgnoreParser();
+        await parser.LoadFromDirectoryAsync(_folder.Path, ".codeblastignore");
+
+        Assert.True(parser.HasNegationUnder("Instruc"));
+        Assert.True(parser.HasNegationUnder("Instruc/_Reportes"));
+    }
+
+    [Fact]
+    public async Task HasNegationUnder_FalseWhenNoNegationApplies()
+    {
+        _folder.CreateFile(".codeblastignore", "Instruc/\n!src/Instruc/keep.md\n");
+
+        var parser = new GitIgnoreParser();
+        await parser.LoadFromDirectoryAsync(_folder.Path, ".codeblastignore");
+
+        Assert.False(parser.HasNegationUnder("Instruc"));
+        Assert.True(parser.HasNegationUnder("src/Instruc"));
+    }
+
     public void Dispose() => _folder.Dispose();
 }
