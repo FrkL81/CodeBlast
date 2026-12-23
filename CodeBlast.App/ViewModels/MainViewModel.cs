@@ -27,6 +27,8 @@ public class MainViewModel : INotifyPropertyChanged
 
     private bool _respectGitIgnore = true;
     private bool _respectCodeBlastIgnore = true;
+    private bool _includeBinariesInOutput;
+    private bool _treatSvgAsBinary;
     private bool _isLoading;
     private string _projectPath = string.Empty;
     private int _selectedFileCount;
@@ -167,6 +169,8 @@ public class MainViewModel : INotifyPropertyChanged
         var settings = _settingsService.LoadSettings();
         _respectGitIgnore = settings.RespectGitIgnore;
         _respectCodeBlastIgnore = settings.RespectCodeBlastIgnore;
+        _includeBinariesInOutput = settings.IncludeBinariesInOutput;
+        _treatSvgAsBinary = settings.TreatSvgAsBinary;
         _exclusionEngine.SetRespectGitIgnore(_respectGitIgnore);
         _exclusionEngine.SetRespectCodeBlastIgnore(_respectCodeBlastIgnore);
 
@@ -192,6 +196,28 @@ public class MainViewModel : INotifyPropertyChanged
             _respectCodeBlastIgnore = value;
             _exclusionEngine.SetRespectCodeBlastIgnore(value);
             OnPropertyChanged(nameof(RespectCodeBlastIgnore));
+        }
+    }
+
+    public bool IncludeBinariesInOutput
+    {
+        get => _includeBinariesInOutput;
+        set
+        {
+            if (_includeBinariesInOutput == value) return;
+            _includeBinariesInOutput = value;
+            OnPropertyChanged(nameof(IncludeBinariesInOutput));
+        }
+    }
+
+    public bool TreatSvgAsBinary
+    {
+        get => _treatSvgAsBinary;
+        set
+        {
+            if (_treatSvgAsBinary == value) return;
+            _treatSvgAsBinary = value;
+            OnPropertyChanged(nameof(TreatSvgAsBinary));
         }
     }
 
@@ -231,7 +257,11 @@ public class MainViewModel : INotifyPropertyChanged
 
             LoadExclusionRules(folderPath);
 
-            var scanner = new FileSystemScanner(folderPath, _exclusionEngine);
+            var scanner = new FileSystemScanner(
+                folderPath,
+                _exclusionEngine,
+                treatSvgAsBinary: _treatSvgAsBinary,
+                allowBinarySelection: _includeBinariesInOutput);
             var nodes = await scanner.ScanAsync();
             Logger.Log($"Scan complete. Found {nodes.Count} branch structures.");
 
@@ -361,7 +391,8 @@ public class MainViewModel : INotifyPropertyChanged
             {
                 lock (_selectedNodesLock)
                 {
-                    if (node.CheckState == CoreCheckState.Checked && !node.IsExcluded && !node.IsBinary)
+                    if (node.CheckState == CoreCheckState.Checked && !node.IsExcluded
+                        && (!node.IsBinary || _includeBinariesInOutput))
                         _selectedNodes.Add(node);
                     else
                         _selectedNodes.Remove(node);
@@ -399,17 +430,32 @@ public class MainViewModel : INotifyPropertyChanged
 
             if (node.NeedsBinaryVerification)
             {
-                var isBinary = BinaryDetector.IsBinary(node.FullPath);
+                var isBinary = BinaryDetector.IsBinary(node.FullPath, 8192, _treatSvgAsBinary);
                 if (isBinary)
                 {
                     node.IsBinary = true;
-                    // Si estaba seleccionado, hay que quitarlo del index y recalcular tokens
-                    lock (_selectedNodesLock)
+                    // Si no se incluyen binarios, quitarlo de la selección; si se incluyen,
+                    // mantenerlo seleccionado (0 tokens de contenido crudo).
+                    if (!_includeBinariesInOutput)
                     {
-                        if (_selectedNodes.Contains(node))
+                        lock (_selectedNodesLock)
                         {
-                            _selectedNodes.Remove(node);
-                            changed = true;
+                            if (_selectedNodes.Contains(node))
+                            {
+                                _selectedNodes.Remove(node);
+                                changed = true;
+                            }
+                        }
+                    }
+                    else if (node.CheckState == CoreCheckState.Checked)
+                    {
+                        lock (_selectedNodesLock)
+                        {
+                            if (!_selectedNodes.Contains(node))
+                            {
+                                _selectedNodes.Add(node);
+                                changed = true;
+                            }
                         }
                     }
                 }
@@ -577,9 +623,8 @@ public class MainViewModel : INotifyPropertyChanged
             selectedNodes = _selectedNodes.ToList(); 
         }
         var projectName = string.IsNullOrEmpty(ProjectPath) ? "Unknown" : Path.GetFileName(ProjectPath);
-        var builder = new PayloadBuilder(mode, projectName);
-        
         var settings = _settingsService.LoadSettings();
+        var builder = new PayloadBuilder(mode, projectName, settings.IncludeBinariesInOutput);
         
         // 1. Obtener el Payload crudo
         string payload;
@@ -640,6 +685,22 @@ public class MainViewModel : INotifyPropertyChanged
         }
 
         PreviewFileName = node.Name;
+
+        if (node.IsBinary)
+        {
+            // No leer contenido crudo de binarios: mostrar metadatos legibles
+            var metadata = BinaryMetadataReader.Read(node.FullPath);
+            var lines = new List<string> { metadata.ToSummaryText() };
+            var dimensions = metadata.FormatDimensions();
+            if (!string.IsNullOrEmpty(dimensions)) lines.Add($"Dimensiones: {dimensions}");
+            if (!string.IsNullOrWhiteSpace(metadata.FileVersion)) lines.Add($"Versión: {metadata.FileVersion}");
+            lines.Add("Archivo binario: el contenido crudo no se muestra ni se envía al modelo.");
+            PreviewText = string.Join(Environment.NewLine, lines);
+            PreviewMeta = $"{node.RelativePath}  ·  {metadata.FormatSize()}  ·  0 tokens";
+            PreviewHeaderVisibility = System.Windows.Visibility.Visible;
+            Logger.Log($"SetPreviewFileAsync: binary metadata preview for {node.Name}", "DEBUG");
+            return;
+        }
 
         var sizeKb = node.SizeBytes > 0 ? node.SizeBytes / 1024.0 : new FileInfo(node.FullPath).Length / 1024.0;
         var tokens = node.TokenCount.HasValue ? $"~{node.TokenCount:N0} tokens" : "tokens: —";
@@ -706,6 +767,19 @@ public class MainViewModel : INotifyPropertyChanged
             {
                 try
                 {
+                    if (node.IsBinary)
+                    {
+                        // Binarios: 0 tokens de contenido crudo; nunca pasar por caché ni FileContentReader
+                        node.TokenCount = 0;
+                        if (_includeBinariesInOutput)
+                        {
+                            var metadata = BinaryMetadataReader.Read(node.FullPath);
+                            var binaryEntry = PayloadBuilder.FormatBinaryEntry(node, metadata, isMarkdown);
+                            Interlocked.Add(ref totalWrapperTokens, TokenCounter.CountTokens(binaryEntry));
+                        }
+                        return;
+                    }
+
                     // 1. Tokens del contenido crudo
                     var cached = _tokenCache.TryGet(node.FullPath);
                     if (cached.HasValue)
@@ -832,7 +906,11 @@ public class MainViewModel : INotifyPropertyChanged
             await _codeBlastIgnoreParser.LoadFromDirectoryAsync(ProjectPath, ".codeblastignore");
             LoadExclusionRules(ProjectPath);
 
-            var scanner = new FileSystemScanner(ProjectPath, _exclusionEngine);
+            var scanner = new FileSystemScanner(
+                ProjectPath,
+                _exclusionEngine,
+                treatSvgAsBinary: _treatSvgAsBinary,
+                allowBinarySelection: _includeBinariesInOutput);
             var nodes = await scanner.ScanAsync();
 
             foreach (var node in nodes)

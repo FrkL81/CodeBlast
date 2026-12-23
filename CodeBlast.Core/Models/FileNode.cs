@@ -44,6 +44,8 @@ public class FileNode : INotifyPropertyChanged
         set { _isBinary = value; OnPropertyChanged(nameof(IsBinary)); }
     }
 
+    public bool AllowBinarySelection { get; set; }
+
     public long SizeBytes
     {
         get => _sizeBytes;
@@ -75,7 +77,7 @@ public class FileNode : INotifyPropertyChanged
                     {
                         foreach (var child in Children)
                         {
-                            if (!child.IsExcluded && !child.IsBinary)
+                            if (!child.IsExcluded && (!child.IsBinary || child.AllowBinarySelection))
                                 child.CheckState = value;
                         }
                     }

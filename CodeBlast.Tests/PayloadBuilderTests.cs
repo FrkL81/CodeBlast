@@ -120,5 +120,97 @@ public class PayloadBuilderTests : IDisposable
         Assert.DoesNotContain("src/lib", map);
     }
 
+    private string WriteMinimalPng(string relativePath, int width, int height)
+    {
+        var bytes = new byte[32];
+        byte[] sig = { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A };
+        sig.CopyTo(bytes, 0);
+        System.Text.Encoding.ASCII.GetBytes("IHDR").CopyTo(bytes, 12);
+        bytes[16] = (byte)(width >> 24); bytes[17] = (byte)(width >> 16);
+        bytes[18] = (byte)(width >> 8); bytes[19] = (byte)width;
+        bytes[20] = (byte)(height >> 24); bytes[21] = (byte)(height >> 16);
+        bytes[22] = (byte)(height >> 8); bytes[23] = (byte)height;
+
+        var fullPath = Path.Combine(_folder.Path, relativePath.Replace('/', Path.DirectorySeparatorChar));
+        Directory.CreateDirectory(Path.GetDirectoryName(fullPath)!);
+        File.WriteAllBytes(fullPath, bytes);
+        return fullPath;
+    }
+
+    [Theory]
+    [InlineData(OutputMode.Both, true)]
+    [InlineData(OutputMode.ContentOnly, true)]
+    [InlineData(OutputMode.FileMapOnly, false)]
+    public async Task BuildAsync_IncludeBinaryMetadata_XmlLike(OutputMode mode, bool expectMetadata)
+    {
+        var text = _folder.CreateFile("src/code.cs", "class A {}");
+        var png = WriteMinimalPng("assets/logo.png", 320, 200);
+        var nodes = new[]
+        {
+            MakeNode(text, "src/code.cs"),
+            MakeNode(png, "assets/logo.png", isBinary: true)
+        };
+
+        var result = await new PayloadBuilder(mode, "Demo", includeBinaryMetadata: true).BuildAsync(nodes);
+
+        Assert.Equal(expectMetadata, result.Contains("binary=\"true\""));
+        if (expectMetadata)
+        {
+            Assert.Contains("category=\"image\"", result);
+            Assert.Contains("size=\"32 B\"", result);
+            Assert.Contains("dimensions=\"320x200\"", result);
+            Assert.Contains("path=\"assets/logo.png\"", result);
+        }
+        Assert.Contains("logo.png", result); // FileMap siempre incluye binarios
+        if (mode == OutputMode.FileMapOnly)
+            Assert.DoesNotContain("class A {}", result);
+        else
+            Assert.Contains("class A {}", result);
+    }
+
+    [Theory]
+    [InlineData(OutputMode.Both, true)]
+    [InlineData(OutputMode.ContentOnly, true)]
+    [InlineData(OutputMode.FileMapOnly, false)]
+    public async Task BuildMarkdownAsync_IncludeBinaryMetadata(OutputMode mode, bool expectMetadata)
+    {
+        var text = _folder.CreateFile("src/code.cs", "class A {}");
+        var png = WriteMinimalPng("assets/logo.png", 320, 200);
+        var nodes = new[]
+        {
+            MakeNode(text, "src/code.cs"),
+            MakeNode(png, "assets/logo.png", isBinary: true)
+        };
+
+        var result = await new PayloadBuilder(mode, "Demo", includeBinaryMetadata: true).BuildMarkdownAsync(nodes);
+
+        Assert.Equal(expectMetadata, result.Contains("> Binary (image) · 32 B · 320x200"));
+        if (expectMetadata) Assert.Contains("### assets/logo.png", result);
+        Assert.Contains("logo.png", result);
+        if (mode == OutputMode.Both) Assert.Contains("## Files", result);
+        if (mode == OutputMode.ContentOnly) Assert.DoesNotContain("## File Map", result);
+        if (mode == OutputMode.FileMapOnly) Assert.DoesNotContain("## Files", result);
+    }
+
+    [Fact]
+    public async Task IncludeBinaryMetadataFalse_KeepsPreviousBehavior()
+    {
+        var text = _folder.CreateFile("src/code.cs", "class A {}");
+        var png = WriteMinimalPng("assets/logo.png", 320, 200);
+        var nodes = new[]
+        {
+            MakeNode(text, "src/code.cs"),
+            MakeNode(png, "assets/logo.png", isBinary: true)
+        };
+
+        var xmlLike = await new PayloadBuilder(OutputMode.Both, "Demo", includeBinaryMetadata: false).BuildAsync(nodes);
+        Assert.Contains("logo.png", xmlLike);
+        Assert.DoesNotContain("binary=\"true\"", xmlLike);
+
+        var markdown = await new PayloadBuilder(OutputMode.Both, "Demo", includeBinaryMetadata: false).BuildMarkdownAsync(nodes);
+        Assert.Contains("logo.png", markdown);
+        Assert.DoesNotContain("> Binary (image)", markdown);
+    }
+
     public void Dispose() => _folder.Dispose();
 }

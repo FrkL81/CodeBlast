@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Security;
 using System.Text;
 using CodeBlast.Core.Models;
 
@@ -11,11 +12,37 @@ public class PayloadBuilder
 {
     private readonly OutputMode _outputMode;
     private readonly string _projectName;
+    private readonly bool _includeBinaryMetadata;
 
-    public PayloadBuilder(OutputMode outputMode, string projectName)
+    public PayloadBuilder(OutputMode outputMode, string projectName, bool includeBinaryMetadata = false)
     {
         _outputMode = outputMode;
         _projectName = projectName;
+        _includeBinaryMetadata = includeBinaryMetadata;
+    }
+
+    /// <summary>Formatea la entrada de metadatos de un archivo binario (reutilizable para conteo de tokens).</summary>
+    public static string FormatBinaryEntry(FileNode node, BinaryMetadata metadata, bool isMarkdown)
+    {
+        if (isMarkdown)
+        {
+            return $"### {node.RelativePath}\n\n> {metadata.ToSummaryText()}";
+        }
+
+        var sb = new StringBuilder();
+        sb.Append($"<file path=\"{SecurityElement.Escape(node.RelativePath)}\" binary=\"true\" ");
+        sb.Append($"category=\"{SecurityElement.Escape(metadata.Category)}\" ");
+        sb.Append($"size=\"{SecurityElement.Escape(metadata.FormatSize())}\"");
+
+        var dimensions = metadata.FormatDimensions();
+        if (!string.IsNullOrEmpty(dimensions))
+            sb.Append($" dimensions=\"{SecurityElement.Escape(dimensions!)}\"");
+
+        if (!string.IsNullOrWhiteSpace(metadata.FileVersion))
+            sb.Append($" version=\"{SecurityElement.Escape(metadata.FileVersion!)}\"");
+
+        sb.Append(" />");
+        return sb.ToString();
     }
 
     public async Task<string> BuildAsync(IEnumerable<FileNode> selectedNodes, CancellationToken ct = default)
@@ -31,13 +58,15 @@ public class PayloadBuilder
         }
 
         var content = await BuildContentAsync(contentNodes, ct);
+        var binaryBlock = BuildBinaryMetadataBlock(mapNodes, isMarkdown: false);
+        var combined = content + binaryBlock;
 
         if (_outputMode == OutputMode.ContentOnly)
         {
-            return content;
+            return combined;
         }
 
-        return BuildFileMap(mapNodes) + "\n\n" + content;
+        return BuildFileMap(mapNodes) + "\n\n" + combined;
     }
 
     public string BuildFileMap(IEnumerable<FileNode> nodes)
@@ -50,7 +79,7 @@ public class PayloadBuilder
 
         // Build a tree structure from flat relative paths
         var nodeList = nodes.ToList();
-        
+
         // Use a case-insensitive dictionary to grouping by directory
         var root = new TreeEntry(_projectName);
 
@@ -68,6 +97,21 @@ public class PayloadBuilder
         }
 
         RenderTree(root.Children, sb, prefix: "");
+        return sb.ToString();
+    }
+
+    private string BuildBinaryMetadataBlock(List<FileNode> mapNodes, bool isMarkdown)
+    {
+        if (!_includeBinaryMetadata || _outputMode == OutputMode.FileMapOnly) return string.Empty;
+
+        var sb = new StringBuilder();
+        foreach (var node in mapNodes.Where(n => n.IsBinary))
+        {
+            var metadata = BinaryMetadataReader.Read(node.FullPath);
+            var entry = FormatBinaryEntry(node, metadata, isMarkdown);
+            sb.AppendLine(entry);
+            if (isMarkdown) sb.AppendLine();
+        }
         return sb.ToString();
     }
 
@@ -136,7 +180,8 @@ public class PayloadBuilder
     public async Task<string> BuildMarkdownAsync(IEnumerable<FileNode> selectedNodes, CancellationToken ct = default)
     {
         var mapNodes = selectedNodes.Where(n => !n.IsExcluded && !n.IsDirectory).ToList();
-        var contentSections = new StringBuilder();
+        var textSections = new StringBuilder();
+        var binarySection = new StringBuilder();
 
         if (_outputMode != OutputMode.FileMapOnly)
         {
@@ -155,11 +200,6 @@ public class PayloadBuilder
                     catch { contentResults[item.i] = string.Empty; }
                 });
 
-            if (_outputMode == OutputMode.Both)
-            {
-                contentSections.AppendLine("## Files");
-            }
-
             for (int i = 0; i < contentNodes.Count; i++)
             {
                 if (string.IsNullOrEmpty(contentResults[i])) continue;
@@ -168,18 +208,20 @@ public class PayloadBuilder
                 var extension = Path.GetExtension(node.Name).TrimStart('.');
                 var languageHint = GetLanguageHint(extension);
 
-                contentSections.AppendLine();
-                contentSections.AppendLine($"### {node.RelativePath}");
-                contentSections.AppendLine();
-                contentSections.AppendLine($"```{languageHint}");
-                contentSections.AppendLine(contentResults[i]);
-                contentSections.AppendLine("```");
+                textSections.AppendLine();
+                textSections.AppendLine($"### {node.RelativePath}");
+                textSections.AppendLine();
+                textSections.AppendLine($"```{languageHint}");
+                textSections.AppendLine(contentResults[i]);
+                textSections.AppendLine("```");
             }
+
+            binarySection.Append(BuildBinaryMetadataBlock(mapNodes, isMarkdown: true));
         }
 
         if (_outputMode == OutputMode.ContentOnly)
         {
-            return contentSections.ToString().TrimStart('\r', '\n');
+            return (textSections.ToString() + binarySection.ToString()).TrimStart('\r', '\n');
         }
 
         var sb = new StringBuilder();
@@ -190,9 +232,11 @@ public class PayloadBuilder
         sb.AppendLine("```");
         sb.AppendLine();
 
-        if (_outputMode == OutputMode.Both)
+        if (_outputMode == OutputMode.Both && (textSections.Length > 0 || binarySection.Length > 0))
         {
-            sb.Append(contentSections);
+            sb.AppendLine("## Files");
+            sb.Append(textSections);
+            sb.Append(binarySection);
         }
 
         return sb.ToString();

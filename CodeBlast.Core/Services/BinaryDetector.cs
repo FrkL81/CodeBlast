@@ -22,14 +22,22 @@ public class BinaryDetector
     };
 
     public static bool IsBinaryByExtension(string path)
+        => IsBinaryByExtension(path, treatSvgAsBinary: false);
+
+    public static bool IsBinaryByExtension(string path, bool treatSvgAsBinary)
     {
         var extension = System.IO.Path.GetExtension(path);
+        if (treatSvgAsBinary && extension.Equals(".svg", StringComparison.OrdinalIgnoreCase))
+            return true;
         return BinaryExtensions.Contains(extension);
     }
 
     public static bool IsBinary(string path, int bytesToCheck = 8192)
+        => IsBinary(path, bytesToCheck, treatSvgAsBinary: false);
+
+    public static bool IsBinary(string path, int bytesToCheck, bool treatSvgAsBinary)
     {
-        if (IsBinaryByExtension(path))
+        if (IsBinaryByExtension(path, treatSvgAsBinary))
             return true;
 
         try

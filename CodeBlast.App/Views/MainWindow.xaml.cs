@@ -115,6 +115,8 @@ public partial class MainWindow : Window
         {
             _viewModel.RespectGitIgnore = settingsWindow.RespectGitIgnore;
             _viewModel.RespectCodeBlastIgnore = settingsWindow.RespectCodeBlastIgnore;
+            _viewModel.IncludeBinariesInOutput = settingsWindow.IncludeBinariesInOutput;
+            _viewModel.TreatSvgAsBinary = settingsWindow.TreatSvgAsBinary;
 
             if (settingsWindow.RequiresRescan && !string.IsNullOrEmpty(_viewModel.ProjectPath))
             {
