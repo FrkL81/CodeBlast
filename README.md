@@ -77,8 +77,11 @@ El resultado es un análisis profundo, fundamentado en la obra real y no en res�
 ## ✨ Características Principales
 
 * ⚡ **Velocidad Extrema:** Procesamiento paralelo y caché inteligente en disco (`.codeblast-cache.json`).
-* 🎯 **Conteo Preciso de Tokens:** Integración nativa con `TiktokenSharp` (`cl100k_base`) para saber exactamente cuánto contexto consumirás antes de enviarlo al LLM.
-* 🛡️ **Exclusiones Inteligentes:** Soporte total para `.gitignore`, reglas globales (ej. `node_modules`, `bin/`) y reglas personalizadas vía `.codeblastignore`.
+* 🎯 **Conteo Preciso de Tokens:** Integración nativa con `TiktokenSharp` (`cl100k_base`) y `OutputTokenCount` exacto para saber cuánto contexto consumirás antes de enviarlo al LLM.
+* 🛡️ **Exclusiones Inteligentes (v1.2.0):** Separación y persistencia independiente de `.gitignore` y `.codeblastignore`, con precedencia de negación (`!`) para rescatar archivos o carpetas (ej. `!Instruc/` o `!ruta/archivo.ext`), además de reglas globales (ej. `node_modules`, `bin/`).
+* 🖼️ **Binarios con Metadatos Nativos (v1.2.0):** Inclusión opcional de archivos binarios en el FileMap con metadatos sin dependencias externas (tamaño, categoría, dimensiones de imágenes —incl. `.webp` y `.svg—` y versión en `.exe`/`.dll`), sin volcar el contenido binario crudo. Opción para tratar `.svg` como texto XML (por defecto) o como imagen.
+* 🔄 **Actualizaciones Manuales (v1.2.0):** Verificador en *Acerca de* → *Buscar actualizaciones*, sin conexiones automáticas al iniciar ni al abrir la ventana.
+* 🧵 **Estabilidad Reforzada (v1.2.0):** Concurrencia segura en `TokenCache` y `Logger`, `OutputMode` completo también en Markdown y conteo preciso de `OutputTokenCount`.
 * 📦 **Formatos Optimizados:** Exporta en un formato XML-Like (ideal para Claude) o Markdown (ideal para GPT/Gemini), incluyendo un mapa de árbol (File Map) del proyecto.
 * 📝 **Gestor de Prompts:** Crea, edita y reutiliza plantillas de instrucciones. Inyecta automáticamente contexto (nombre del proyecto, número de archivos, tokens, fecha) en tus prompts mediante variables como `{{ProjectName}}`, `{{FileCount}}`, `{{TokenCount}}` y `{{Date}}`. Configura la posición del prompt (antes o después del código) para maximizar la efectividad con tu LLM preferido.
 
@@ -113,18 +116,33 @@ Haz clic en **"Abrir carpeta"** y selecciona la raíz de tu proyecto. CodeBlast 
 * **Preview:** Haz clic en el nombre de cualquier archivo para ver su contenido y sus metadatos (tamaño y tokens) en el panel derecho.
 * **Filtro Visual:** Usa la barra de búsqueda superior para encontrar rápidamente un archivo. (Nota: La búsqueda solo filtra la vista, no modifica tu selección).
 
-### 3. Configuración y Exclusiones
+### 3. Configuración (3 pestañas)
 
-Haz clic en **"⚙ Config"** para abrir los ajustes del proyecto.
+Haz clic en **"⚙ Config"** para abrir los ajustes del proyecto, organizados desde **v1.2.0** en tres pestañas:
 
-![CodeBlast Settings](assets/ui-settings.png)
+#### Pestaña *Exclusiones*
 
-Desde aquí puedes:
+![Settings — Exclusiones](assets/ui-settings-exclusiones.png)
 
-* **Activar/Desactivar el respeto al `.gitignore`**.
-* **Ocultar el archivo de caché:** Evita que el archivo `.codeblast-cache.json` ensucie tu output.
-* **Elegir el Formato de Salida:** Define si quieres envolver tu código en XML (`<file path="...">`) o Markdown (` ``` `).
-* **Posición del Prompt:** Define si la instrucción se inyecta antes (Top) o después (Bottom) del código generado.
+* **Checkboxes independientes y persistidos:** *Respetar reglas de `.gitignore`* y *Respetar reglas de `.codeblastignore`*. `.codeblastignore` se evalúa después de `.gitignore`, por lo que una negación como `!Instruc/` o `!ruta/archivo.ext` rescata elementos excluidos (incluso frente a las exclusiones globales).
+* **Ocultar archivo de caché:** Evita que `.codeblast-cache.json` ensucie el árbol y el payload.
+* **Reglas Personalizadas del Proyecto:** Acceso al editor de `.codeblastignore` (ver sección 4).
+
+#### Pestaña *Salida*
+
+![Settings — Salida](assets/ui-settings-salida.png)
+
+* **Formato de Salida:** `XML-Like` (`<file path="...">`, ideal para Claude) o `Markdown` (ideal para GPT/Gemini). El conteo de tokens se ajusta automáticamente a esta selección y respeta el modo elegido en la barra inferior (*Ambos* / *Solo FileMap* / *Solo Contenido*).
+* **Inyección de Prompts:** *Arriba (Pre-Prompt)* o *Abajo (Call to Action)*, según quieras dar contexto general o forzar al modelo a ejecutar acciones al final del archivo.
+
+#### Pestaña *Binarios*
+
+![Settings — Binarios](assets/ui-settings-binarios.png)
+
+* **Incluir archivos binarios en el FileMap y metadatos en el volcado:** Añade tamaño, categoría, dimensiones de imágenes (incl. `.webp` y `.svg`) y versión de `.exe`/`.dll` como metadatos, sin leer el contenido binario crudo.
+* **Tratar archivos `.svg` como imágenes (binarios):** Por defecto los `.svg` se tratan como texto XML; actívalo si tu proyecto tiene muchos SVG pesados para mostrarlos solo como metadatos de imagen.
+
+> **Nota histórica:** La captura anterior de una sola pantalla sigue disponible en `assets/ui-settings.png`.
 
 ### 4. Editor de `.codeblastignore`
 
@@ -153,25 +171,42 @@ En la barra inferior, selecciona qué deseas incluir:
 * **Solo FileMap:** Útil si solo quieres que el LLM analice la estructura arquitectónica.
 * **Solo Contenido:** Solo el código fuente.
 
-Una vez decidido, puedes **"⚡ Generar"** (para verlo en la pestaña *Output*), **"📋 Copiar"** (directo al portapapeles) o **"💾 Exportar Archivo"** para guardarlo en tu disco como `.txt` o `.md` según tu configuración.
+Una vez decidido, puedes **"⚡ Generar"** (para verlo en la pestaña *Output*), **"📋 Copiar Output"** (directo al portapapeles, incluso si estás en la pestaña *Preview*) o **"💾 Exportar Archivo"** para guardarlo en tu disco como `.txt` o `.md` según tu configuración.
+
+### 7. Actualizaciones manuales
+
+Abre **Acerca de CodeBlast** y pulsa **"🔄 Buscar actualizaciones"** para consultar la última versión publicada en GitHub. CodeBlast **no realiza peticiones de red automáticas** al iniciar ni al abrir esta ventana: la comprobación solo ocurre cuando lo solicitas. Si hay una versión nueva, aparecerá el botón **"⬇ Ver Release vX.Y.Z"**, que abre únicamente el enlace oficial del repositorio `FrkL81/CodeBlast`.
 
 ---
 
-## 🛠️ Compilar desde el código fuente
+## 🛠️ Compilar y empaquetar desde el código fuente
 
-CodeBlast está construido en **.NET 10** y **WPF**. Si deseas compilarlo tú mismo como un único ejecutable portable (sin necesidad de instaladores), ejecuta el siguiente comando en la raíz del repositorio:
-
-```bash
-dotnet publish CodeBlast.App/CodeBlast.App.csproj -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true
-```
-
-*(Requerirá que el usuario final tenga el Desktop Runtime de .NET 10 instalado).*
-
-Para una versión 100% independiente que incluya el runtime de .NET (pesa más, pero funciona en cualquier PC con Windows x64):
+CodeBlast está construido en **.NET 10** y **WPF**. Desde la raíz del repositorio, ejecuta el script de publicación (app C# basada en archivo) para generar automáticamente ambas variantes de Release:
 
 ```bash
-dotnet publish CodeBlast.App/CodeBlast.App.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:PublishReadyToRun=true
+dotnet run build_CodeBlast.cs
 ```
+
+El script detecta la versión leyendo `<Version>` de `CodeBlast.App/CodeBlast.App.csproj`, ejecuta primero las pruebas en `Release`, publica y empaqueta los dos `.zip` en `artifacts/release/` (incluyendo `CodeBlast.exe`, `LICENSE` y `README.md`) y genera `SHA256SUMS.txt`:
+
+* **`CodeBlast-v1.2.0-win-x64-standalone.zip`** — *Standalone*: incluye el runtime de .NET 10; no requiere instalar nada en el PC de destino (archivo más grande, máxima compatibilidad).
+* **`CodeBlast-v1.2.0-win-x64-framework-dependent.zip`** — *Framework-dependent*: mucho más ligero, pero requiere que el usuario tenga instalado el **Desktop Runtime de .NET 10**.
+
+### Verificación de integridad
+
+Comprueba el hash de un `.zip` con PowerShell:
+
+```powershell
+Get-FileHash CodeBlast-v1.2.0-win-x64-standalone.zip -Algorithm SHA256
+```
+
+O valida los dos archivos a la vez contra `SHA256SUMS.txt` (en la carpeta `artifacts/release/`):
+
+```bash
+sha256sum -c SHA256SUMS.txt
+```
+
+> Si prefieres publicar manualmente una sola variante, puedes usar `dotnet publish CodeBlast.App/CodeBlast.App.csproj -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true` (framework-dependent) o añadir `--self-contained true -p:IncludeNativeLibrariesForSelfExtract=true` (standalone).
 
 ---
 
