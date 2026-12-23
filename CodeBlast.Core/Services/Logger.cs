@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace CodeBlast.Core.Services;
@@ -9,7 +10,7 @@ public static class Logger
     private static bool _isEnabled = false; 
     private static readonly string _logFolder; 
     private static readonly string LogFile;
-    private static readonly object _lock = new();
+    private static readonly SemaphoreSlim _asyncLock = new(1, 1);
 
     public static bool IsEnabled
     {
@@ -46,9 +47,14 @@ public static class Logger
             if (!Directory.Exists(_logFolder)) Directory.CreateDirectory(_logFolder);
 
             var logLine = $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] [{level}] {message}{Environment.NewLine}";
-            lock (_lock)
+            _asyncLock.Wait();
+            try
             {
                 File.AppendAllText(LogFile, logLine);
+            }
+            finally
+            {
+                _asyncLock.Release();
             }
         }
         catch { }
@@ -69,7 +75,15 @@ public static class Logger
             if (!Directory.Exists(_logFolder)) Directory.CreateDirectory(_logFolder);
 
             var logLine = $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] [{level}] {message}{Environment.NewLine}";
-            await File.AppendAllTextAsync(LogFile, logLine);
+            await _asyncLock.WaitAsync();
+            try
+            {
+                await File.AppendAllTextAsync(LogFile, logLine);
+            }
+            finally
+            {
+                _asyncLock.Release();
+            }
         }
         catch { }
     }

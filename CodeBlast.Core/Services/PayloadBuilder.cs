@@ -56,7 +56,11 @@ public class PayloadBuilder
 
         foreach (var node in nodeList)
         {
-            var parts = node.RelativePath.Split(Path.DirectorySeparatorChar);
+            var parts = node.RelativePath.Split(
+                new[] { Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar },
+                StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length == 0) continue;
+
             var current = root;
             for (int i = 0; i < parts.Length - 1; i++)
                 current = current.GetOrAddChild(parts[i], isDir: true);
@@ -132,20 +136,51 @@ public class PayloadBuilder
     public async Task<string> BuildMarkdownAsync(IEnumerable<FileNode> selectedNodes, CancellationToken ct = default)
     {
         var mapNodes = selectedNodes.Where(n => !n.IsExcluded && !n.IsDirectory).ToList();
-        var contentNodes = mapNodes.Where(n => !n.IsBinary).ToList();
-        var contentResults = new string[contentNodes.Count];
+        var contentSections = new StringBuilder();
 
-        await Parallel.ForEachAsync(
-            contentNodes.Select((node, i) => (node, i)),
-            new ParallelOptions { MaxDegreeOfParallelism = Environment.ProcessorCount, CancellationToken = ct },
-            async (item, innerCt) =>
-            {
-                try
+        if (_outputMode != OutputMode.FileMapOnly)
+        {
+            var contentNodes = mapNodes.Where(n => !n.IsBinary).ToList();
+            var contentResults = new string[contentNodes.Count];
+
+            await Parallel.ForEachAsync(
+                contentNodes.Select((node, i) => (node, i)),
+                new ParallelOptions { MaxDegreeOfParallelism = Environment.ProcessorCount, CancellationToken = ct },
+                async (item, innerCt) =>
                 {
-                    contentResults[item.i] = await FileContentReader.ReadTextAsync(item.node.FullPath, innerCt);
-                }
-                catch { contentResults[item.i] = string.Empty; }
-            });
+                    try
+                    {
+                        contentResults[item.i] = await FileContentReader.ReadTextAsync(item.node.FullPath, innerCt);
+                    }
+                    catch { contentResults[item.i] = string.Empty; }
+                });
+
+            if (_outputMode == OutputMode.Both)
+            {
+                contentSections.AppendLine("## Files");
+            }
+
+            for (int i = 0; i < contentNodes.Count; i++)
+            {
+                if (string.IsNullOrEmpty(contentResults[i])) continue;
+
+                var node = contentNodes[i];
+                var extension = Path.GetExtension(node.Name).TrimStart('.');
+                var languageHint = GetLanguageHint(extension);
+
+                contentSections.AppendLine();
+                contentSections.AppendLine($"### {node.RelativePath}");
+                contentSections.AppendLine();
+                contentSections.AppendLine($"```{languageHint}");
+                contentSections.AppendLine(contentResults[i]);
+                contentSections.AppendLine("```");
+            }
+        }
+
+        if (_outputMode == OutputMode.ContentOnly)
+        {
+            return contentSections.ToString().TrimStart('\r', '\n');
+        }
 
         var sb = new StringBuilder();
         sb.AppendLine("## File Map");
@@ -154,22 +189,10 @@ public class PayloadBuilder
         sb.Append(BuildFileMap(mapNodes));
         sb.AppendLine("```");
         sb.AppendLine();
-        sb.AppendLine("## Files");
 
-        for (int i = 0; i < contentNodes.Count; i++)
+        if (_outputMode == OutputMode.Both)
         {
-            if (string.IsNullOrEmpty(contentResults[i])) continue;
-
-            var node = contentNodes[i];
-            var extension = Path.GetExtension(node.Name).TrimStart('.');
-            var languageHint = GetLanguageHint(extension);
-
-            sb.AppendLine();
-            sb.AppendLine($"### {node.RelativePath}");
-            sb.AppendLine();
-            sb.AppendLine($"```{languageHint}");
-            sb.AppendLine(contentResults[i]);
-            sb.AppendLine("```");
+            sb.Append(contentSections);
         }
 
         return sb.ToString();

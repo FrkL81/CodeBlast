@@ -30,6 +30,7 @@ public class MainViewModel : INotifyPropertyChanged
     private int _selectedFileCount;
     private int _rawTokenCount;
     private int _outputTokenCount;
+    private OutputMode _currentOutputMode = OutputMode.Both;
     private string _previewText = "Seleccione un archivo para previsualizar";
     private string _outputText = "El output generado aparecerá aquí";
     private string _previewFileName = string.Empty;
@@ -71,6 +72,18 @@ public class MainViewModel : INotifyPropertyChanged
     {
         get => _outputTokenCount;
         set { _outputTokenCount = value; OnPropertyChanged(nameof(OutputTokenCount)); }
+    }
+
+    public OutputMode CurrentOutputMode
+    {
+        get => _currentOutputMode;
+        set
+        {
+            if (_currentOutputMode == value) return;
+            _currentOutputMode = value;
+            OnPropertyChanged(nameof(CurrentOutputMode));
+            ScheduleTokenRecalculation();
+        }
     }
 
     public string PreviewText
@@ -129,13 +142,12 @@ public class MainViewModel : INotifyPropertyChanged
             _selectedPrompt = value; 
             OnPropertyChanged(nameof(SelectedPrompt)); 
             
-            // Guardar en la configuración si cambia
-            if (value != null)
-            {
-                var settings = _settingsService.LoadSettings();
-                settings.SelectedPromptId = value.Id;
-                _settingsService.SaveSettings(settings);
-            }
+            // Persistir también cuando se limpia la selección (value == null)
+            var settings = _settingsService.LoadSettings();
+            settings.SelectedPromptId = value?.Id ?? string.Empty;
+            _settingsService.SaveSettings(settings);
+
+            ScheduleTokenRecalculation();
         }
     }
 
@@ -183,6 +195,10 @@ public class MainViewModel : INotifyPropertyChanged
             await Task.Delay(50);
 
             ProjectPath = folderPath;
+            foreach (var node in RootNodes)
+            {
+                UnsubscribeFromAllNodes(node);
+            }
             RootNodes.Clear();
             lock (_selectedNodesLock) { _selectedNodes.Clear(); } 
             _tokenCache.Initialize(folderPath);
@@ -192,25 +208,7 @@ public class MainViewModel : INotifyPropertyChanged
             await _gitIgnoreParser.LoadFromDirectoryAsync(folderPath);
             Logger.Log("Gitignore rules loaded.");
 
-            // NUEVO: Cargar reglas globales + reglas personalizadas del proyecto
-            var settings = _settingsService.LoadSettings();
-            var currentRules = settings.GlobalExclusions.ToList();
-            
-            // NUEVO: Ocultar el archivo caché si el usuario lo solicita en la configuración
-            if (settings.ExcludeCacheFile)
-            {
-                currentRules.Add(".codeblast-cache.json");
-            }
-
-            var customRulesPath = _settingsService.GetCustomRulesPath(folderPath);
-            if (File.Exists(customRulesPath))
-            {
-                var projectRules = File.ReadAllLines(customRulesPath).Where(r => !string.IsNullOrWhiteSpace(r));
-                currentRules.AddRange(projectRules);
-            }
-            
-            _customRulesService.SetRules(currentRules.Distinct());
-            Logger.Log("Global and Custom rules loaded.");
+            LoadExclusionRules(folderPath);
 
             var scanner = new FileSystemScanner(folderPath, _exclusionEngine);
             var nodes = await scanner.ScanAsync();
@@ -265,17 +263,40 @@ public class MainViewModel : INotifyPropertyChanged
         }
     }
 
-    private string ProcessPromptTemplate(string content)
+    private string ProcessPromptTemplate(string content, int? fileCount = null, int? tokenCount = null)
     {
         if (string.IsNullOrWhiteSpace(content)) return string.Empty;
 
         var projName = string.IsNullOrEmpty(ProjectPath) ? "Proyecto Desconocido" : Path.GetFileName(ProjectPath);
+        var files = fileCount ?? SelectedFileCount;
+        var tokens = tokenCount ?? RawTokenCount;
         
         return content
             .Replace("{{ProjectName}}", projName)
-            .Replace("{{FileCount}}", SelectedFileCount.ToString("N0"))
-            .Replace("{{TokenCount}}", RawTokenCount.ToString("N0"))
+            .Replace("{{FileCount}}", files.ToString("N0"))
+            .Replace("{{TokenCount}}", tokens.ToString("N0"))
             .Replace("{{Date}}", DateTime.Now.ToString("yyyy-MM-dd"));
+    }
+
+    private void LoadExclusionRules(string folderPath)
+    {
+        var settings = _settingsService.LoadSettings();
+        var currentRules = settings.GlobalExclusions.ToList();
+
+        if (settings.ExcludeCacheFile)
+        {
+            currentRules.Add(".codeblast-cache.json");
+        }
+
+        // Compatibilidad temporal con custom_rules.json hasta el Lote 2
+        var customRulesPath = _settingsService.GetCustomRulesPath(folderPath);
+        if (File.Exists(customRulesPath))
+        {
+            currentRules.AddRange(File.ReadAllLines(customRulesPath).Where(r => !string.IsNullOrWhiteSpace(r)));
+        }
+
+        _customRulesService.SetRules(currentRules.Distinct());
+        Logger.Log("Global and Custom rules loaded.");
     }
 
     private void SubscribeToAllNodes(FileNode node)
@@ -286,6 +307,18 @@ public class MainViewModel : INotifyPropertyChanged
             foreach (var child in node.Children)
             {
                 SubscribeToAllNodes(child);
+            }
+        }
+    }
+
+    private void UnsubscribeFromAllNodes(FileNode node)
+    {
+        node.PropertyChanged -= OnNodePropertyChanged;
+        if (node.IsDirectory)
+        {
+            foreach (var child in node.Children)
+            {
+                UnsubscribeFromAllNodes(child);
             }
         }
     }
@@ -537,7 +570,7 @@ public class MainViewModel : INotifyPropertyChanged
         }
 
         // 3. Procesar e inyectar el prompt
-        var processedPrompt = ProcessPromptTemplate(SelectedPrompt.Content);
+        var processedPrompt = ProcessPromptTemplate(SelectedPrompt.Content, selectedNodes.Count, RawTokenCount);
         
         if (settings.PromptInjectionPosition == "Bottom")
         {
@@ -619,85 +652,109 @@ public class MainViewModel : INotifyPropertyChanged
             selectedNodes = _selectedNodes.ToList(); 
         }
 
-        // NUEVO: Salida temprana (Early Return) si no hay nada seleccionado
-        if (selectedNodes.Count == 0)
-        {
-            RawTokenCount = 0;
-            OutputTokenCount = 0;
-            SelectedFileCount = 0;
-            Logger.Log("Zero files selected. Token counters reset to 0.", "DEBUG");
-            return; // Detenemos la ejecución aquí
-        }
-
-        int totalRawTokens = 0;
-        int totalWrapperTokens = 0;
-        Logger.Log($"Starting token calculation for {selectedNodes.Count} files...");
-
         // Cargar configuración para saber qué formato usamos (XmlLike o Markdown)
         var settings = _settingsService.LoadSettings();
         bool isMarkdown = settings.OutputFormat.Equals("Markdown", StringComparison.OrdinalIgnoreCase);
 
-        await Parallel.ForEachAsync(
-            selectedNodes,
-            new ParallelOptions { MaxDegreeOfParallelism = Environment.ProcessorCount * 2, CancellationToken = ct },
-            async (node, innerCt) =>
-            {
-                try
-                {
-                    // 1. Tokens del contenido crudo
-                    var cached = _tokenCache.TryGet(node.FullPath);
-                    if (cached.HasValue)
-                    {
-                        node.TokenCount = cached.Value;
-                    }
-                    else
-                    {
-                        var content = await FileContentReader.ReadTextAsync(node.FullPath, innerCt);
-                        var count = TokenCounter.CountTokens(content);
-                        node.TokenCount = count;
-                        _tokenCache.Set(node.FullPath, count);
-                    }
-                    Interlocked.Add(ref totalRawTokens, node.TokenCount ?? 0);
+        int totalRawTokens = 0;
+        int totalWrapperTokens = 0;
 
-                    // 2. Tokens de la sobrecarga (Wrapper) de este archivo según el formato
-                    string wrapperOverhead;
-                    if (isMarkdown)
-                    {
-                        var ext = Path.GetExtension(node.Name).TrimStart('.');
-                        // Asumimos un "language hint" genérico de 5 letras promedio si no queremos calcularlo exacto
-                        wrapperOverhead = $"\n### {node.RelativePath}\n\n```{ext}\n\n```\n";
-                    }
-                    else
-                    {
-                        wrapperOverhead = $"<file path=\"{node.RelativePath}\">\n\n</file>\n\n";
-                    }
-                    
-                    var wrapperTokens = TokenCounter.CountTokens(wrapperOverhead);
-                    Interlocked.Add(ref totalWrapperTokens, wrapperTokens);
-                }
-                catch (OperationCanceledException) { throw; }
-                catch { node.TokenCount = 0; }
-            });
-
-        if (ct.IsCancellationRequested) return;
-
-        // 3. Tokens del File Map (Árbol de directorios)
-        var projectName = string.IsNullOrEmpty(ProjectPath) ? "Unknown" : Path.GetFileName(ProjectPath);
-        var dummyBuilder = new PayloadBuilder(OutputMode.Both, projectName);
-        var fileMapString = dummyBuilder.BuildFileMap(selectedNodes);
-        
-        // Si es Markdown, el PayloadBuilder añade "## File Map\n```\n...\n```\n## Files\n"
-        if (isMarkdown)
+        if (selectedNodes.Count > 0)
         {
-            fileMapString = $"## File Map\n\n```\n{fileMapString}```\n\n## Files\n";
+            Logger.Log($"Starting token calculation for {selectedNodes.Count} files...");
+
+            await Parallel.ForEachAsync(
+                selectedNodes,
+                new ParallelOptions { MaxDegreeOfParallelism = Environment.ProcessorCount * 2, CancellationToken = ct },
+                async (node, innerCt) =>
+                {
+                    try
+                    {
+                        // 1. Tokens del contenido crudo
+                        var cached = _tokenCache.TryGet(node.FullPath);
+                        if (cached.HasValue)
+                        {
+                            node.TokenCount = cached.Value;
+                        }
+                        else
+                        {
+                            var content = await FileContentReader.ReadTextAsync(node.FullPath, innerCt);
+                            var count = TokenCounter.CountTokens(content);
+                            node.TokenCount = count;
+                            _tokenCache.Set(node.FullPath, count);
+                        }
+                        Interlocked.Add(ref totalRawTokens, node.TokenCount ?? 0);
+
+                        // 2. Tokens de la sobrecarga (Wrapper) de este archivo según el formato
+                        string wrapperOverhead;
+                        if (isMarkdown)
+                        {
+                            var ext = Path.GetExtension(node.Name).TrimStart('.');
+                            // Asumimos un "language hint" genérico de 5 letras promedio si no queremos calcularlo exacto
+                            wrapperOverhead = $"\n### {node.RelativePath}\n\n```{ext}\n\n```\n";
+                        }
+                        else
+                        {
+                            wrapperOverhead = $"<file path=\"{node.RelativePath}\">\n\n</file>\n\n";
+                        }
+                        
+                        var wrapperTokens = TokenCounter.CountTokens(wrapperOverhead);
+                        Interlocked.Add(ref totalWrapperTokens, wrapperTokens);
+                    }
+                    catch (OperationCanceledException) { throw; }
+                    catch { node.TokenCount = 0; }
+                });
+
+            if (ct.IsCancellationRequested) return;
         }
-        
-        int fileMapTokens = TokenCounter.CountTokens(fileMapString);
+        else
+        {
+            Logger.Log("Zero files selected. Token counters reset to 0.", "DEBUG");
+        }
+
+        // 3. Tokens del File Map (solo si el modo incluye mapa)
+        int fileMapTokens = 0;
+        if (CurrentOutputMode != OutputMode.ContentOnly && selectedNodes.Count > 0)
+        {
+            var projectName = string.IsNullOrEmpty(ProjectPath) ? "Unknown" : Path.GetFileName(ProjectPath);
+            var dummyBuilder = new PayloadBuilder(OutputMode.Both, projectName);
+            var fileMapString = dummyBuilder.BuildFileMap(selectedNodes);
+
+            // Si es Markdown, el PayloadBuilder añade "## File Map\n```\n...\n```\n## Files\n"
+            if (isMarkdown)
+            {
+                fileMapString = $"## File Map\n\n```\n{fileMapString}```\n\n## Files\n";
+            }
+
+            fileMapTokens = TokenCounter.CountTokens(fileMapString);
+        }
+
+        // 4. Tokens del contenido (solo si el modo incluye contenido)
+        int contentTokens = CurrentOutputMode != OutputMode.FileMapOnly
+            ? totalRawTokens + totalWrapperTokens
+            : 0;
+
+        // 5. Tokens de la instrucción seleccionada + separador
+        string processedPrompt = SelectedPrompt != null && !string.IsNullOrWhiteSpace(SelectedPrompt.Content)
+            ? ProcessPromptTemplate(SelectedPrompt.Content, selectedNodes.Count, totalRawTokens)
+            : string.Empty;
+        int promptTokens = string.IsNullOrEmpty(processedPrompt)
+            ? 0
+            : TokenCounter.CountTokens(processedPrompt + "\n\n");
+
+        if (selectedNodes.Count == 0)
+        {
+            RawTokenCount = 0;
+            SelectedFileCount = 0;
+            OutputTokenCount = promptTokens;
+            Logger.Log($"Zero files selected. Output tokens from prompt only: {OutputTokenCount}", "DEBUG");
+            return;
+        }
 
         // Actualizar UI
         RawTokenCount = totalRawTokens;
-        OutputTokenCount = totalRawTokens + totalWrapperTokens + fileMapTokens;
         SelectedFileCount = selectedNodes.Count;
+        OutputTokenCount = fileMapTokens + contentTokens + promptTokens;
         
         Logger.Log($"Token calculation finished: Raw: {RawTokenCount}, Output: {OutputTokenCount}", "DEBUG");
         await _tokenCache.SaveAsync();
@@ -740,23 +797,17 @@ public class MainViewModel : INotifyPropertyChanged
             PreviewMeta = string.Empty;
             PreviewHeaderVisibility = System.Windows.Visibility.Collapsed;
 
+            foreach (var node in RootNodes)
+            {
+                UnsubscribeFromAllNodes(node);
+            }
             RootNodes.Clear();
             lock (_selectedNodesLock) { _selectedNodes.Clear(); }
 
             // 3. Recargar reglas y escanear
             await _tokenCache.LoadAsync();
             await _gitIgnoreParser.LoadFromDirectoryAsync(ProjectPath);
-
-            var settings = _settingsService.LoadSettings();
-            var currentRules = settings.GlobalExclusions.ToList();
-            if (settings.ExcludeCacheFile) currentRules.Add(".codeblast-cache.json");
-            
-            var customRulesPath = _settingsService.GetCustomRulesPath(ProjectPath);
-            if (File.Exists(customRulesPath))
-            {
-                currentRules.AddRange(File.ReadAllLines(customRulesPath).Where(r => !string.IsNullOrWhiteSpace(r)));
-            }
-            _customRulesService.SetRules(currentRules.Distinct());
+            LoadExclusionRules(ProjectPath);
 
             var scanner = new FileSystemScanner(ProjectPath, _exclusionEngine);
             var nodes = await scanner.ScanAsync();
