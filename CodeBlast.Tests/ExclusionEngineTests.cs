@@ -96,17 +96,23 @@ public class ExclusionEngineTests : IDisposable
         var settings = new AppSettings
         {
             RespectGitIgnore = false,
-            RespectCodeBlastIgnore = false
+            RespectCodeBlastIgnore = false,
+            IncludeBinariesInOutput = true,
+            TreatSvgAsBinary = true
         };
         var json = JsonSerializer.Serialize(settings);
         var restored = JsonSerializer.Deserialize<AppSettings>(json)!;
 
         Assert.False(restored.RespectGitIgnore);
         Assert.False(restored.RespectCodeBlastIgnore);
+        Assert.True(restored.IncludeBinariesInOutput);
+        Assert.True(restored.TreatSvgAsBinary);
 
         var legacy = JsonSerializer.Deserialize<AppSettings>("{}")!;
         Assert.True(legacy.RespectGitIgnore);
         Assert.True(legacy.RespectCodeBlastIgnore);
+        Assert.False(legacy.IncludeBinariesInOutput);
+        Assert.False(legacy.TreatSvgAsBinary);
     }
 
     public void Dispose() => _folder.Dispose();

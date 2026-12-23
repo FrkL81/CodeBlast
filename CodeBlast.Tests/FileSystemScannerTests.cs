@@ -14,7 +14,9 @@ public class FileSystemScannerTests : IDisposable
     private async Task<BulkObservableCollection<FileNode>> ScanAsync(
         string gitIgnore,
         string codeBlastIgnore,
-        string[]? globalExclusions = null)
+        string[]? globalExclusions = null,
+        bool treatSvgAsBinary = false,
+        bool allowBinarySelection = false)
     {
         _folder.CreateFile(".gitignore", gitIgnore);
         _folder.CreateFile(".codeblastignore", codeBlastIgnore);
@@ -27,7 +29,11 @@ public class FileSystemScannerTests : IDisposable
         if (globalExclusions != null) customRules.SetRules(globalExclusions);
         var engine = new ExclusionEngine(gitParser, cbParser, customRules);
 
-        return await new FileSystemScanner(_folder.Path, engine).ScanAsync();
+        return await new FileSystemScanner(
+            _folder.Path,
+            engine,
+            treatSvgAsBinary: treatSvgAsBinary,
+            allowBinarySelection: allowBinarySelection).ScanAsync();
     }
 
     private static List<FileNode> Flatten(IEnumerable<FileNode> nodes)
@@ -111,6 +117,34 @@ public class FileSystemScannerTests : IDisposable
         Assert.DoesNotContain("CodeBlast.Core/obj", paths);
         Assert.DoesNotContain("CodeBlast.Core/bin/Debug/net10.0/big.json", paths);
         Assert.DoesNotContain("CodeBlast.Core/obj/project.assets.json", paths);
+    }
+
+    [Fact]
+    public async Task Scan_TreatSvgAsBinary_MarksSvgAsBinary()
+    {
+        _folder.CreateFile("icon.svg", "<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>");
+        var nodesText = await ScanAsync("", "", treatSvgAsBinary: false);
+        var nodesBinary = await ScanAsync("", "", treatSvgAsBinary: true);
+
+        Assert.False(Flatten(nodesText).Single(n => n.Name == "icon.svg").IsBinary);
+        Assert.True(Flatten(nodesBinary).Single(n => n.Name == "icon.svg").IsBinary);
+    }
+
+    [Fact]
+    public async Task Scan_AllowBinarySelection_SetsSizeAndAllowFlagOnBinaries()
+    {
+        _folder.CreateFile("assets/photo.webp", "RIFFxxxxWEBPVP8X");
+        _folder.CreateFile("assets/icon.png", "not-a-real-png-but-has-size");
+
+        var nodes = await ScanAsync("", "", allowBinarySelection: true);
+        var byName = Flatten(nodes).ToDictionary(n => n.Name);
+
+        Assert.True(byName["photo.webp"].IsBinary);
+        Assert.True(byName["photo.webp"].AllowBinarySelection);
+        Assert.True(byName["photo.webp"].SizeBytes > 0);
+        Assert.True(byName["icon.png"].IsBinary);
+        Assert.True(byName["icon.png"].AllowBinarySelection);
+        Assert.True(byName["icon.png"].SizeBytes > 0);
     }
 
     public void Dispose() => _folder.Dispose();

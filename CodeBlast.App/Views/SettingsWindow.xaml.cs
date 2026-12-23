@@ -11,6 +11,8 @@ public partial class SettingsWindow : Window
 
     public bool RespectGitIgnore { get; private set; }
     public bool RespectCodeBlastIgnore { get; private set; }
+    public bool IncludeBinariesInOutput { get; private set; }
+    public bool TreatSvgAsBinary { get; private set; }
     public bool RequiresRescan { get; private set; }
 
     public SettingsWindow(bool currentRespectGitIgnore, bool currentRespectCodeBlastIgnore, string projectPath)
@@ -26,6 +28,11 @@ public partial class SettingsWindow : Window
         RespectGitIgnoreCheckBox.IsChecked = RespectGitIgnore;
         RespectCodeBlastIgnoreCheckBox.IsChecked = RespectCodeBlastIgnore;
         ExcludeCacheCheckBox.IsChecked = _settings.ExcludeCacheFile;
+
+        IncludeBinariesInOutput = _settings.IncludeBinariesInOutput;
+        TreatSvgAsBinary = _settings.TreatSvgAsBinary;
+        IncludeBinariesCheckBox.IsChecked = IncludeBinariesInOutput;
+        TreatSvgAsBinaryCheckBox.IsChecked = TreatSvgAsBinary;
 
         // Cargar formato actual
         FormatMdRadio.IsChecked = _settings.OutputFormat == "Markdown";
@@ -73,15 +80,24 @@ public partial class SettingsWindow : Window
     {
         var newRespectGitIgnore = RespectGitIgnoreCheckBox.IsChecked == true;
         var newRespectCodeBlastIgnore = RespectCodeBlastIgnoreCheckBox.IsChecked == true;
-        if (RespectGitIgnore != newRespectGitIgnore || RespectCodeBlastIgnore != newRespectCodeBlastIgnore)
+        var newIncludeBinaries = IncludeBinariesCheckBox.IsChecked == true;
+        var newTreatSvgAsBinary = TreatSvgAsBinaryCheckBox.IsChecked == true;
+        if (RespectGitIgnore != newRespectGitIgnore
+            || RespectCodeBlastIgnore != newRespectCodeBlastIgnore
+            || IncludeBinariesInOutput != newIncludeBinaries
+            || TreatSvgAsBinary != newTreatSvgAsBinary)
         {
             RequiresRescan = true;
         }
         RespectGitIgnore = newRespectGitIgnore;
         RespectCodeBlastIgnore = newRespectCodeBlastIgnore;
+        IncludeBinariesInOutput = newIncludeBinaries;
+        TreatSvgAsBinary = newTreatSvgAsBinary;
 
         _settings.RespectGitIgnore = newRespectGitIgnore;
         _settings.RespectCodeBlastIgnore = newRespectCodeBlastIgnore;
+        _settings.IncludeBinariesInOutput = newIncludeBinaries;
+        _settings.TreatSvgAsBinary = newTreatSvgAsBinary;
         _settings.ExcludeCacheFile = ExcludeCacheCheckBox.IsChecked == true;
         
         // Guardar nuevo formato y forzar recálculo si cambió

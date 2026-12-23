@@ -44,5 +44,16 @@ public class BinaryDetectorTests : IDisposable
         Assert.False(BinaryDetector.IsBinary(file));
     }
 
+    [Fact]
+    public void Svg_TreatSvgAsBinary_Toggle_Works()
+    {
+        Assert.False(BinaryDetector.IsBinaryByExtension("icon.svg", treatSvgAsBinary: false));
+        Assert.True(BinaryDetector.IsBinaryByExtension("icon.svg", treatSvgAsBinary: true));
+
+        var file = _folder.CreateFile("icon.svg", "<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>");
+        Assert.False(BinaryDetector.IsBinary(file, 8192, treatSvgAsBinary: false));
+        Assert.True(BinaryDetector.IsBinary(file, 8192, treatSvgAsBinary: true));
+    }
+
     public void Dispose() => _folder.Dispose();
 }

@@ -104,6 +104,8 @@ public class AppSettings
     public bool ExcludeCacheFile { get; set; } = true;
     public bool RespectGitIgnore { get; set; } = true;
     public bool RespectCodeBlastIgnore { get; set; } = true;
+    public bool IncludeBinariesInOutput { get; set; } = false;
+    public bool TreatSvgAsBinary { get; set; } = false;
     public List<string> GlobalExclusions { get; set; } = new()
     {
         "node_modules/", ".git/", "bin/", "obj/", "dist/", "build/", ".vs/", 

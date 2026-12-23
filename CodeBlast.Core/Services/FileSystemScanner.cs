@@ -13,11 +13,24 @@ public class FileSystemScanner
 {
     private readonly ExclusionEngine _exclusionEngine;
     private readonly string _rootPath;
+    private readonly bool _treatSvgAsBinary;
+    private readonly bool _allowBinarySelection;
 
     public FileSystemScanner(string rootPath, ExclusionEngine exclusionEngine)
+        : this(rootPath, exclusionEngine, treatSvgAsBinary: false, allowBinarySelection: false)
+    {
+    }
+
+    public FileSystemScanner(
+        string rootPath,
+        ExclusionEngine exclusionEngine,
+        bool treatSvgAsBinary = false,
+        bool allowBinarySelection = false)
     {
         _rootPath = rootPath;
         _exclusionEngine = exclusionEngine;
+        _treatSvgAsBinary = treatSvgAsBinary;
+        _allowBinarySelection = allowBinarySelection;
     }
 
     public async Task<BulkObservableCollection<FileNode>> ScanAsync()
@@ -60,8 +73,11 @@ public class FileSystemScanner
                 // por el que se descendió por negaciones), no existe para CodeBlast.
                 if (isExcluded) continue;
                 
-                var isBinaryFast = BinaryDetector.IsBinaryByExtension(file);
+                var isBinaryFast = BinaryDetector.IsBinaryByExtension(file, _treatSvgAsBinary);
                 var needsVerification = !isBinaryFast && string.IsNullOrEmpty(Path.GetExtension(file));
+                long sizeBytes;
+                try { sizeBytes = new FileInfo(file).Length; }
+                catch { sizeBytes = 0; }
 
                 var node = new FileNode
                 {
@@ -72,7 +88,8 @@ public class FileSystemScanner
                     IsExcluded = false, // Siempre false porque los excluidos no llegan aquí
                     IsBinary = isBinaryFast,
                     NeedsBinaryVerification = needsVerification,
-                    SizeBytes = isBinaryFast ? 0 : new FileInfo(file).Length,
+                    SizeBytes = sizeBytes,
+                    AllowBinarySelection = _allowBinarySelection,
                     Parent = parentNode
                 };
                 currentLevelNodes.Add(node);
