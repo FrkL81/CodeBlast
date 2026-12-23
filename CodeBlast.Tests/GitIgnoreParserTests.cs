@@ -128,5 +128,44 @@ public class GitIgnoreParserTests : IDisposable
         Assert.True(parser.HasNegationUnder("src/Instruc"));
     }
 
+    [Fact]
+    public async Task DirectoryRule_PropagatesToDescendants_ButNotToFileWithSameName()
+    {
+        _folder.CreateFile(".gitignore", "[Bb]in/\n");
+
+        var parser = new GitIgnoreParser();
+        await parser.LoadFromDirectoryAsync(_folder.Path, ".gitignore");
+
+        Assert.Equal(IgnoreMatch.Ignore, parser.Evaluate("CodeBlast.Core/bin", isDirectory: true));
+        Assert.Equal(
+            IgnoreMatch.Ignore,
+            parser.Evaluate("CodeBlast.Core/bin/Debug/net10.0/app.deps.json", isDirectory: false));
+        Assert.Equal(IgnoreMatch.None, parser.Evaluate("bin", isDirectory: false));
+    }
+
+    [Fact]
+    public async Task NegatedDirectoryRule_UnignoresDirectoryAndDescendants()
+    {
+        _folder.CreateFile(".codeblastignore", "!Instruc/\n");
+
+        var parser = new GitIgnoreParser();
+        await parser.LoadFromDirectoryAsync(_folder.Path, ".codeblastignore");
+
+        Assert.Equal(IgnoreMatch.Unignore, parser.Evaluate("Instruc", isDirectory: true));
+        Assert.Equal(IgnoreMatch.Unignore, parser.Evaluate("Instruc/_Reportes/Reporte.md", isDirectory: false));
+    }
+
+    [Fact]
+    public async Task HasNegationUnder_UnanchoredFalse_IgnoresUnrelatedUnanchoredNegation()
+    {
+        _folder.CreateFile(".codeblastignore", "!Instruc/\n");
+
+        var parser = new GitIgnoreParser();
+        await parser.LoadFromDirectoryAsync(_folder.Path, ".codeblastignore");
+
+        Assert.False(parser.HasNegationUnder("CodeBlast.Core/bin", allowUnanchored: false));
+        Assert.True(parser.HasNegationUnder("Instruc", allowUnanchored: false));
+    }
+
     public void Dispose() => _folder.Dispose();
 }

@@ -11,7 +11,10 @@ public class FileSystemScannerTests : IDisposable
 {
     private readonly TempFolder _folder = new();
 
-    private async Task<BulkObservableCollection<FileNode>> ScanAsync(string gitIgnore, string codeBlastIgnore)
+    private async Task<BulkObservableCollection<FileNode>> ScanAsync(
+        string gitIgnore,
+        string codeBlastIgnore,
+        string[]? globalExclusions = null)
     {
         _folder.CreateFile(".gitignore", gitIgnore);
         _folder.CreateFile(".codeblastignore", codeBlastIgnore);
@@ -20,7 +23,9 @@ public class FileSystemScannerTests : IDisposable
         await gitParser.LoadFromDirectoryAsync(_folder.Path, ".gitignore");
         var cbParser = new GitIgnoreParser();
         await cbParser.LoadFromDirectoryAsync(_folder.Path, ".codeblastignore");
-        var engine = new ExclusionEngine(gitParser, cbParser, new CustomRulesService());
+        var customRules = new CustomRulesService();
+        if (globalExclusions != null) customRules.SetRules(globalExclusions);
+        var engine = new ExclusionEngine(gitParser, cbParser, customRules);
 
         return await new FileSystemScanner(_folder.Path, engine).ScanAsync();
     }
@@ -82,6 +87,30 @@ public class FileSystemScannerTests : IDisposable
         var paths = all.Select(n => n.RelativePath.Replace('\\', '/')).ToList();
         Assert.DoesNotContain("EmptyIgnored", paths);
         Assert.DoesNotContain("EmptyIgnored/oculto.txt", paths);
+    }
+
+    [Theory]
+    [InlineData("!Instruc/\n")]
+    [InlineData("!Instruc/_Reportes/Reporte.md\n")]
+    public async Task Scan_RealCodeBlastScenario_DoesNotLeakBinOrObjWithNegations(string codeBlastIgnore)
+    {
+        _folder.CreateFile("CodeBlast.Core/bin/Debug/net10.0/big.json", "{}");
+        _folder.CreateFile("CodeBlast.Core/obj/project.assets.json", "{}");
+        _folder.CreateFile("CodeBlast.Core/Program.cs", "class Program {}");
+        _folder.CreateFile("Instruc/_Reportes/Reporte.md", "# Reporte");
+
+        var nodes = await ScanAsync(
+            "[Bb]in/\n[Oo]bj/\nInstruc/\n",
+            codeBlastIgnore,
+            new[] { "bin/", "obj/" });
+        var paths = Flatten(nodes).Select(n => n.RelativePath.Replace('\\', '/')).ToList();
+
+        Assert.Contains("CodeBlast.Core/Program.cs", paths);
+        Assert.Contains("Instruc/_Reportes/Reporte.md", paths);
+        Assert.DoesNotContain("CodeBlast.Core/bin", paths);
+        Assert.DoesNotContain("CodeBlast.Core/obj", paths);
+        Assert.DoesNotContain("CodeBlast.Core/bin/Debug/net10.0/big.json", paths);
+        Assert.DoesNotContain("CodeBlast.Core/obj/project.assets.json", paths);
     }
 
     public void Dispose() => _folder.Dispose();

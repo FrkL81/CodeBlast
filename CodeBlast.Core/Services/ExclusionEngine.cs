@@ -69,7 +69,13 @@ public class ExclusionEngine
     public bool ShouldTraverseDirectory(string fullPath, string relativePath)
     {
         if (!IsExcluded(fullPath, relativePath, true)) return true;
-        if (_respectCodeBlastIgnore && _codeBlastIgnoreParser.HasNegationUnder(relativePath)) return true;
+
+        bool isGloballyExcluded = _customRulesService.IsExcluded(relativePath, true);
+        if (_respectCodeBlastIgnore &&
+            _codeBlastIgnoreParser.HasNegationUnder(relativePath, allowUnanchored: !isGloballyExcluded))
+        {
+            return true;
+        }
         return false;
     }
 }
