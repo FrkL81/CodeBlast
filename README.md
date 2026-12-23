@@ -4,7 +4,7 @@
 
 **El puente definitivo entre tu código fuente y los LLMs de alto contexto.**
 
-CodeBlast es una herramienta de escritorio ultrarrápida y nativa para Windows (WPF) diseñada para empaquetar proyectos de software completos en un formato limpio, optimizado y listo para ser analizado por Modelos de Lenguaje Grande (LLMs) como Claude 4.5/4.6, GPT-5 o Gemini 3.1 Pro.
+**CodeBlast** es una herramienta de escritorio ultrarrápida y nativa para Windows (WPF) que transforma proyectos de software, documentos y colecciones de archivos en un único contexto estructurado y optimizado para la inteligencia artificial. Desde repositorios de código hasta manuscritos completos, facilita el trabajo con grandes volúmenes de información al empaquetar tu proyecto —limpio y ensamblado— en el portapapeles o en un único archivo en formato `.txt` o `.md`, listo para modelos de lenguaje de gran tamaño (LLMs) como Claude de Anthropic, GPT de OpenAI y Gemini de Google.
 
 ---
 
@@ -40,7 +40,7 @@ Al usar CodeBlast para extraer el contexto completo y pasarlo a un LLM actuando 
 
 El verdadero poder de CodeBlast no radica solo en leer código, sino en cómo habilita un flujo de trabajo imbatible de dos pasos. Cuando el "Vibe Coding" tradicional falla porque el agente del IDE no logra comprender el error o se enreda en bucles de código roto, aplicamos esta metodología:
 
-1. **Extracción (CodeBlast):** Extraemos el contexto holístico del proyecto y se lo entregamos a un LLM avanzado (Claude 4.5/4.6, GPT-5 o Gemini 3.1 Pro) en su interfaz web.
+1. **Extracción (CodeBlast):** Extraemos el contexto holístico del proyecto y se lo entregamos a un LLM avanzado (Claude, GPT o Gemini) en su interfaz web.
 2. **El Arquitecto (El LLM de alto contexto):** Le asignamos al LLM el rol de "Arquitecto Líder". Al tener la visión panorámica del sistema, el Arquitecto no escribe código directamente en tu IDE, sino que diagnostica el problema estructural y **redacta un plan de acción estricto y paso a paso (Instrucciones de Implementación a solicitud)**.
 3. **El Operario (El Agente del IDE):** Creamos un documento Markdown o txt con las **Instrucciones de Implementación** generado por el Arquitecto y se lo pasamos al agente de nuestro IDE (Cursor, Windsurf, Copilot). Al recibir instrucciones precisas, delimitadas y con el problema ya resuelto lógicamente, el agente actúa como un programador impecable, ejecutando los cambios sin alucinaciones ni pérdida de contexto.
 
@@ -79,7 +79,7 @@ El resultado es un análisis profundo, fundamentado en la obra real y no en res�
 * ⚡ **Velocidad Extrema:** Procesamiento paralelo y caché inteligente en disco (`.codeblast-cache.json`).
 * 🎯 **Conteo Preciso de Tokens:** Integración nativa con `TiktokenSharp` (`cl100k_base`) y `OutputTokenCount` exacto para saber cuánto contexto consumirás antes de enviarlo al LLM.
 * 🛡️ **Exclusiones Inteligentes (v1.2.0):** Separación y persistencia independiente de `.gitignore` y `.codeblastignore`, con precedencia de negación (`!`) para rescatar archivos o carpetas (ej. `!Instruc/` o `!ruta/archivo.ext`), además de reglas globales (ej. `node_modules`, `bin/`).
-* 🖼️ **Binarios con Metadatos Nativos (v1.2.0):** Inclusión opcional de archivos binarios en el FileMap con metadatos sin dependencias externas (tamaño, categoría, dimensiones de imágenes —incl. `.webp` y `.svg—` y versión en `.exe`/`.dll`), sin volcar el contenido binario crudo. Opción para tratar `.svg` como texto XML (por defecto) o como imagen.
+* 🖼️ **Binarios con Metadatos Nativos (v1.2.0):** Inclusión opcional de archivos binarios en el FileMap con metadatos sin dependencias externas (tamaño, categoría, dimensiones de imágenes —incl. `.webp` y `.svg`— y versión en `.exe`/`.dll`), sin volcar el contenido binario crudo. Opción para tratar `.svg` como texto XML (por defecto) o como imagen.
 * 🔄 **Actualizaciones Manuales (v1.2.0):** Verificador en *Acerca de* → *Buscar actualizaciones*, sin conexiones automáticas al iniciar ni al abrir la ventana.
 * 🧵 **Estabilidad Reforzada (v1.2.0):** Concurrencia segura en `TokenCache` y `Logger`, `OutputMode` completo también en Markdown y conteo preciso de `OutputTokenCount`.
 * 📦 **Formatos Optimizados:** Exporta en un formato XML-Like (ideal para Claude) o Markdown (ideal para GPT/Gemini), incluyendo un mapa de árbol (File Map) del proyecto.
