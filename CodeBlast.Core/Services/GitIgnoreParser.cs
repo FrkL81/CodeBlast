@@ -11,22 +11,17 @@ public class GitIgnoreParser
 {
     private readonly List<IgnoreRule> _rules = new();
 
+    private static readonly HashSet<string> SkippedDirectories = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".git", "node_modules", "bin", "obj", "dist", "build", ".vs", "__pycache__"
+    };
+
     private record IgnoreRule(Glob GlobPattern, bool IsNegation, bool IsDirectoryOnly);
 
     public async Task LoadFromDirectoryAsync(string rootPath)
     {
         _rules.Clear();
-        var ignoreFiles = new List<string>();
-
-        var options = new EnumerationOptions
-        {
-            RecurseSubdirectories = true,
-            IgnoreInaccessible = true,
-            AttributesToSkip = FileAttributes.System | FileAttributes.ReparsePoint
-        };
-
-        ignoreFiles.AddRange(Directory.EnumerateFiles(rootPath, ".gitignore", options));
-        ignoreFiles.AddRange(Directory.EnumerateFiles(rootPath, ".codeblastignore", options));
+        var ignoreFiles = FindIgnoreFiles(rootPath);
 
         var tasks = ignoreFiles.Select(async file => 
         {
@@ -102,6 +97,48 @@ public class GitIgnoreParser
         }
 
         return ignored;
+    }
+
+    private static List<string> FindIgnoreFiles(string rootPath)
+    {
+        var ignoreFiles = new List<string>();
+        var pending = new Stack<string>();
+        pending.Push(rootPath);
+
+        while (pending.Count > 0)
+        {
+            var directory = pending.Pop();
+
+            try
+            {
+                foreach (var file in Directory.EnumerateFiles(directory))
+                {
+                    var fileName = Path.GetFileName(file);
+                    if (fileName.Equals(".gitignore", StringComparison.OrdinalIgnoreCase) ||
+                        fileName.Equals(".codeblastignore", StringComparison.OrdinalIgnoreCase))
+                    {
+                        ignoreFiles.Add(file);
+                    }
+                }
+            }
+            catch (UnauthorizedAccessException) { continue; }
+            catch (IOException) { continue; }
+
+            try
+            {
+                foreach (var subDirectory in Directory.EnumerateDirectories(directory))
+                {
+                    var info = new DirectoryInfo(subDirectory);
+                    if ((info.Attributes & (FileAttributes.System | FileAttributes.ReparsePoint)) != 0) continue;
+                    if (SkippedDirectories.Contains(info.Name)) continue;
+                    pending.Push(subDirectory);
+                }
+            }
+            catch (UnauthorizedAccessException) { }
+            catch (IOException) { }
+        }
+
+        return ignoreFiles;
     }
 
     private static string GetRelativePath(string rootPath, string fullPath)

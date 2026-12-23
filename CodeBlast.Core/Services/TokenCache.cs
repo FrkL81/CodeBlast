@@ -1,7 +1,9 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace CodeBlast.Core.Services;
@@ -9,14 +11,23 @@ namespace CodeBlast.Core.Services;
 public class TokenCache
 {
     private string _cachePath = string.Empty;
-    private Dictionary<string, CacheEntry> _entries = new();
+    private readonly ConcurrentDictionary<string, CacheEntry> _entries = new();
+    private readonly SemaphoreSlim _diskLock = new(1, 1);
 
     public record CacheEntry(long SizeBytes, DateTime LastWrite, int TokenCount);
 
     public void Initialize(string projectPath)
     {
-        _cachePath = Path.Combine(projectPath, ".codeblast-cache.json");
-        _entries.Clear(); // NUEVO: Limpiar memoria residual de proyectos anteriores
+        _diskLock.Wait();
+        try
+        {
+            _cachePath = Path.Combine(projectPath, ".codeblast-cache.json");
+            _entries.Clear(); // Limpiar memoria residual de proyectos anteriores
+        }
+        finally
+        {
+            _diskLock.Release();
+        }
     }
 
     public int? TryGet(string fullPath)
@@ -49,33 +60,52 @@ public class TokenCache
     {
         if (string.IsNullOrEmpty(_cachePath)) return;
 
+        await _diskLock.WaitAsync();
         try
         {
             var options = new JsonSerializerOptions { WriteIndented = true };
-            var json = JsonSerializer.Serialize(_entries, options);
+            var snapshot = new Dictionary<string, CacheEntry>(_entries);
+            var json = JsonSerializer.Serialize(snapshot, options);
             await File.WriteAllTextAsync(_cachePath, json);
         }
         catch { /* Ignorar errores de guardado */ }
+        finally
+        {
+            _diskLock.Release();
+        }
     }
 
     public async Task LoadAsync()
     {
         if (string.IsNullOrEmpty(_cachePath)) return;
 
-        if (!File.Exists(_cachePath))
-        {
-            _entries.Clear(); // NUEVO: Si no hay caché previo, asegurar inicio limpio
-            return;
-        }
-
+        await _diskLock.WaitAsync();
         try
         {
+            if (!File.Exists(_cachePath))
+            {
+                _entries.Clear(); // Si no hay caché previo, asegurar inicio limpio
+                return;
+            }
+
             var json = await File.ReadAllTextAsync(_cachePath);
-            _entries = JsonSerializer.Deserialize<Dictionary<string, CacheEntry>>(json) ?? new();
+            var loaded = JsonSerializer.Deserialize<Dictionary<string, CacheEntry>>(json);
+            _entries.Clear();
+            if (loaded != null)
+            {
+                foreach (var pair in loaded)
+                {
+                    _entries[pair.Key] = pair.Value;
+                }
+            }
         }
-        catch 
-        { 
-            _entries.Clear(); // MODIFICADO: Usar Clear en lugar de instanciar de nuevo
+        catch
+        {
+            _entries.Clear();
+        }
+        finally
+        {
+            _diskLock.Release();
         }
     }
 }

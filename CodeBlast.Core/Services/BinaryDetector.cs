@@ -8,7 +8,7 @@ public class BinaryDetector
 {
     private static readonly HashSet<string> BinaryExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
-        ".exe", ".dll", ".pdb", ".png", ".jpg", ".jpeg", ".gif", ".ico", ".bmp", ".svg",
+        ".exe", ".dll", ".pdb", ".png", ".jpg", ".jpeg", ".gif", ".ico", ".bmp", ".webp",
         ".pdf", ".zip", ".rar", ".7z", ".tar", ".gz", ".bz2", ".xz",
         ".mp4", ".mp3", ".avi", ".mov", ".wmv", ".flv", ".wav",
         ".woff", ".woff2", ".ttf", ".eot", ".otf",
@@ -17,7 +17,7 @@ public class BinaryDetector
         ".psd", ".ai", ".sketch", ".fig",
         ".db", ".sqlite", ".sqlite3", ".mdb", ".accdb",
         ".iso", ".img", ".bin", ".dat",
-        ".dll", ".sys", ".drv",
+        ".sys", ".drv",
         ".swf", ".fla"
     };
 

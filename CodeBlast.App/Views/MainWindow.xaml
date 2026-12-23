@@ -404,9 +404,9 @@
                 <!-- 1. Controles Originales (Formatos) -->
                 <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
                     <TextBlock Text="Output:" VerticalAlignment="Center" Foreground="#9090A8" FontSize="13" Margin="0,0,8,0"/>
-                    <RadioButton x:Name="BothModeRadio" Content="Ambos" IsChecked="True" Foreground="#E8E8F0" FontSize="13" Margin="0,0,12,0"/>
-                    <RadioButton x:Name="FileMapOnlyRadio" Content="Solo FileMap" Foreground="#E8E8F0" FontSize="13" Margin="0,0,12,0"/>
-                    <RadioButton x:Name="ContentOnlyRadio" Content="Solo Contenido" Foreground="#E8E8F0" FontSize="13" Margin="0,0,24,0"/>
+                    <RadioButton x:Name="BothModeRadio" Content="Ambos" IsChecked="True" Checked="OutputModeRadio_Checked" Foreground="#E8E8F0" FontSize="13" Margin="0,0,12,0"/>
+                    <RadioButton x:Name="FileMapOnlyRadio" Content="Solo FileMap" Checked="OutputModeRadio_Checked" Foreground="#E8E8F0" FontSize="13" Margin="0,0,12,0"/>
+                    <RadioButton x:Name="ContentOnlyRadio" Content="Solo Contenido" Checked="OutputModeRadio_Checked" Foreground="#E8E8F0" FontSize="13" Margin="0,0,24,0"/>
                 </StackPanel>
 
                 <!-- 2. NUEVO: Selección de Prompts -->

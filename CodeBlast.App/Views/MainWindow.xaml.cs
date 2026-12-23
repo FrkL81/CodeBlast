@@ -31,7 +31,14 @@ public partial class MainWindow : Window
         if (_viewModel != null)
         {
             await _viewModel.InitializeAsync(); // NUEVO
+            _viewModel.CurrentOutputMode = GetOutputMode();
         }
+    }
+
+    private void OutputModeRadio_Checked(object sender, RoutedEventArgs e)
+    {
+        if (_viewModel == null) return;
+        _viewModel.CurrentOutputMode = GetOutputMode();
     }
 
     private void TitleBar_MouseLeftButtonDown(object sender, System.Windows.Input.MouseButtonEventArgs e)
