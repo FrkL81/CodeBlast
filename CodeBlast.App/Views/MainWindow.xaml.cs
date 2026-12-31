@@ -286,23 +286,31 @@ public partial class MainWindow : Window
             return;
 
         var button = sender as System.Windows.Controls.Button;
+        var originalContent = button?.Content;
         if (button != null) button.IsEnabled = false;
 
-        var mode = GetOutputMode();
-        var payload = await _viewModel.GeneratePayloadAsync(mode);
-
-        _viewModel.OutputText = payload;
-
-        // Cambiar al tab Output automáticamente
-        OutputTab_Click(this, new RoutedEventArgs());
-
-        if (button != null)
+        try
         {
-            button.IsEnabled = true;
-            var originalContent = button.Content;
-            button.Content = "✓ Generado";
-            await Task.Delay(1500);
-            button.Content = originalContent;
+            var mode = GetOutputMode();
+            // Previsualización delta sin tocar el manifiesto pendiente de Copiar/Exportar.
+            await _viewModel.GenerateWithManifestAsync(mode, recordPendingManifest: false);
+
+            // Cambiar al tab Output automáticamente
+            OutputTab_Click(this, new RoutedEventArgs());
+
+            if (button != null)
+            {
+                button.Content = "✓ Generado";
+                await Task.Delay(1500);
+            }
+        }
+        finally
+        {
+            if (button != null)
+            {
+                button.IsEnabled = true;
+                button.Content = originalContent;
+            }
         }
     }
 

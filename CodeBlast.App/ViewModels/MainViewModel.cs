@@ -846,8 +846,8 @@ public class MainViewModel : INotifyPropertyChanged
         }
     }
 
-    /// <summary>Genera el payload (con delta si hay línea base) y prepara el manifiesto pendiente de confirmación.</summary>
-    public async Task<PayloadBuildResult> GenerateWithManifestAsync(OutputMode mode)
+    /// <summary>Genera el payload (con delta si hay línea base) y, opcionalmente, prepara el manifiesto pendiente de confirmación.</summary>
+    public async Task<PayloadBuildResult> GenerateWithManifestAsync(OutputMode mode, bool recordPendingManifest = true)
     {
         List<FileNode> selectedNodes;
         lock (_selectedNodesLock) { selectedNodes = _selectedNodes.ToList(); }
@@ -889,52 +889,56 @@ public class MainViewModel : INotifyPropertyChanged
         }
         OutputText = payload;
 
-        if (mode != OutputMode.FileMapOnly)
+        if (recordPendingManifest)
         {
-            var sentPaths = new HashSet<string>(
-                result.SentEntries.Select(e => e.RelativePath), StringComparer.OrdinalIgnoreCase);
-            var unselectedNew = new List<SnapshotFileEntry>();
-            foreach (var node in FlattenNodes(RootNodes))
+            if (mode != OutputMode.FileMapOnly)
             {
-                if (node.IsDirectory || node.IsExcluded) continue;
-                var rel = ProjectSnapshotService.NormalizeRelativePath(node.RelativePath);
-                if (sentPaths.Contains(rel)) continue;
-                // Nunca degradar un archivo previamente enviado a WasSent=false.
-                if (_currentSnapshot != null
-                    && _currentSnapshot.Entries.TryGetValue(rel, out var existing)
-                    && existing.WasSent)
-                    continue;
+                var sentPaths = new HashSet<string>(
+                    result.SentEntries.Select(e => e.RelativePath), StringComparer.OrdinalIgnoreCase);
+                var unselectedNew = new List<SnapshotFileEntry>();
+                foreach (var node in FlattenNodes(RootNodes))
+                {
+                    if (node.IsDirectory || node.IsExcluded) continue;
+                    var rel = ProjectSnapshotService.NormalizeRelativePath(node.RelativePath);
+                    if (sentPaths.Contains(rel)) continue;
+                    // Nunca degradar un archivo previamente enviado a WasSent=false.
+                    if (_currentSnapshot != null
+                        && _currentSnapshot.Entries.TryGetValue(rel, out var existing)
+                        && existing.WasSent)
+                        continue;
 
-                var fi = new FileInfo(node.FullPath);
-                string hash;
-                if (_currentSnapshot != null
-                    && _currentSnapshot.Entries.TryGetValue(rel, out var prev)
-                    && fi.Exists
-                    && prev.SizeBytes == fi.Length
-                    && Math.Abs((prev.LastWriteUtc - fi.LastWriteTimeUtc).TotalSeconds) < 1)
-                {
-                    hash = prev.ContentHash;
+                    var fi = new FileInfo(node.FullPath);
+                    string hash;
+                    if (_currentSnapshot != null
+                        && _currentSnapshot.Entries.TryGetValue(rel, out var prev)
+                        && fi.Exists
+                        && prev.SizeBytes == fi.Length
+                        && Math.Abs((prev.LastWriteUtc - fi.LastWriteTimeUtc).TotalSeconds) < 1)
+                    {
+                        hash = prev.ContentHash;
+                    }
+                    else
+                    {
+                        try { hash = await ProjectSnapshotService.ComputeContentHashAsync(node.FullPath, node.IsBinary); }
+                        catch { continue; }
+                    }
+                    unselectedNew.Add(new SnapshotFileEntry(rel,
+                        fi.Exists ? fi.Length : node.SizeBytes,
+                        fi.Exists ? fi.LastWriteTimeUtc : DateTime.UtcNow,
+                        hash, node.IsBinary, false));
                 }
-                else
-                {
-                    try { hash = await ProjectSnapshotService.ComputeContentHashAsync(node.FullPath, node.IsBinary); }
-                    catch { continue; }
-                }
-                unselectedNew.Add(new SnapshotFileEntry(rel,
-                    fi.Exists ? fi.Length : node.SizeBytes,
-                    fi.Exists ? fi.LastWriteTimeUtc : DateTime.UtcNow,
-                    hash, node.IsBinary, false));
+
+                _pendingManifest = new PendingSnapshotManifest(
+                    result.SentEntries, unselectedNew, result.ReportedDeletes, result.ReportedRenames);
+            }
+            else
+            {
+                _pendingManifest = null;
             }
 
-            _pendingManifest = new PendingSnapshotManifest(
-                result.SentEntries, unselectedNew, result.ReportedDeletes, result.ReportedRenames);
-        }
-        else
-        {
-            _pendingManifest = null;
+            NotifySnapshotStateChanged();
         }
 
-        NotifySnapshotStateChanged();
         return result;
     }
 
