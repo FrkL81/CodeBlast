@@ -82,6 +82,13 @@ El resultado es un análisis profundo, fundamentado en la obra real y no en res�
 * 🖼️ **Binarios con Metadatos Nativos (v1.2.0):** Inclusión opcional de archivos binarios en el FileMap con metadatos sin dependencias externas (tamaño, categoría, dimensiones de imágenes —incl. `.webp` y `.svg`— y versión en `.exe`/`.dll`), sin volcar el contenido binario crudo. Opción para tratar `.svg` como texto XML (por defecto) o como imagen.
 * 🔄 **Actualizaciones Manuales (v1.2.0):** Verificador en *Acerca de* → *Buscar actualizaciones*, sin conexiones automáticas al iniciar ni al abrir la ventana.
 * 🧵 **Estabilidad Reforzada (v1.2.0):** Concurrencia segura en `TokenCache` y `Logger`, `OutputMode` completo también en Markdown y conteo preciso de `OutputTokenCount`.
+* 🔺 **Envíos incrementales / Línea base SHA-256 (v1.3.0):**
+  * Botón **`Δ Modif.`** que re-escanea y selecciona únicamente los archivos nuevos o modificados desde el último envío.
+  * **Hash SHA-256 sobre el texto extraído** con saltos de línea normalizados (`\r\n`/`\r` → `\n`), evitando falsos positivos por diferencias CRLF/LF o por regrabados de `.docx`/`.odt`/`.idml`; para archivos binarios se hashea directamente el contenido crudo.
+  * **FileMap completo** con etiquetas de estado (`[+]`, `[M]`, `[R]`, `[M, no incluido]`, `[+, no incluido]`) y cabecera `Update (delta since ...)` para que el LLM conozca el alcance exacto del incremento.
+  * **Detección de eliminados** (distinguiendo archivos borrados de los excluidos por reglas) y **renombrados 1-a-1 inequívocos** (`A → B`) sin reenviar el cuerpo del archivo.
+  * **Estado fuera del repositorio** en `%AppData%\CodeBlast\projects\<hash>\state.json`, con modo automático/manual y acciones *Confirmar último envío*, *Deshacer último envío* y *Fijar base actual*.
+  * **Correcciones de confiabilidad:** `Copiar`/`Exportar` regeneran siempre, `⚡ Generar` previsualiza exactamente el payload delta sin alterar el snapshot pendiente, y se distingue explícitamente entre archivos vacíos (sí enviados) y errores de lectura (no marcados como enviados).
 * 📦 **Formatos Optimizados:** Exporta en un formato XML-Like (ideal para Claude) o Markdown (ideal para GPT/Gemini), incluyendo un mapa de árbol (File Map) del proyecto.
 * 📝 **Gestor de Prompts:** Crea, edita y reutiliza plantillas de instrucciones. Inyecta automáticamente contexto (nombre del proyecto, número de archivos, tokens, fecha) en tus prompts mediante variables como `{{ProjectName}}`, `{{FileCount}}`, `{{TokenCount}}` y `{{Date}}`. Configura la posición del prompt (antes o después del código) para maximizar la efectividad con tu LLM preferido.
 
@@ -93,7 +100,7 @@ El resultado es un análisis profundo, fundamentado en la obra real y no en res�
 
 ![CodeBlast Main UI](assets/ui-main.png)
 
-La interfaz principal incluye el árbol de archivos, preview, barra de formato y — **nuevo en v1.1.0** — el selector de prompts y el botón para gestionar plantillas.
+La interfaz principal incluye el árbol de archivos, preview, barra de formato, el selector de prompts (**v1.1.0**) y — **nuevo en v1.3.0** — los botones compactos del pie del árbol (`☑ Todo`, `☐ Nada`, `Δ Modif.` y el menú `⋯` de línea base).
 
 ---
 
@@ -115,6 +122,7 @@ Haz clic en **"Abrir carpeta"** y selecciona la raíz de tu proyecto. CodeBlast 
 * **Árbol de Archivos:** Navega por tu proyecto. Puedes marcar o desmarcar carpetas enteras o archivos individuales. La UI actualizará en tiempo real el contador de archivos y tokens.
 * **Preview:** Haz clic en el nombre de cualquier archivo para ver su contenido y sus metadatos (tamaño y tokens) en el panel derecho.
 * **Filtro Visual:** Usa la barra de búsqueda superior para encontrar rápidamente un archivo. (Nota: La búsqueda solo filtra la vista, no modifica tu selección).
+* **Botones compactos del pie del árbol (v1.3.0):** `☑ Todo` selecciona todos los archivos, `☐ Nada` los deselecciona y **`Δ Modif.`** re-escanea el proyecto y marca únicamente los archivos nuevos o modificados desde la última línea base (el *tooltip* muestra el resumen del delta). El botón **`⋯`** abre el menú de línea base: *✓ Confirmar último envío*, *↩ Deshacer último envío* y *📌 Fijar base actual*.
 
 ### 3. Configuración (3 pestañas)
 
@@ -134,6 +142,7 @@ Haz clic en **"⚙ Config"** para abrir los ajustes del proyecto, organizados de
 
 * **Formato de Salida:** `XML-Like` (`<file path="...">`, ideal para Claude) o `Markdown` (ideal para GPT/Gemini). El conteo de tokens se ajusta automáticamente a esta selección y respeta el modo elegido en la barra inferior (*Ambos* / *Solo FileMap* / *Solo Contenido*).
 * **Inyección de Prompts:** *Arriba (Pre-Prompt)* o *Abajo (Call to Action)*, según quieras dar contexto general o forzar al modelo a ejecutar acciones al final del archivo.
+* **Línea Base de Cambios (v1.3.0):** *Actualizar línea base automáticamente al copiar o exportar contenido* (activada por defecto). Si la desactivas, el envío queda pendiente y puedes confirmarlo manualmente desde el menú `⋯` con **✓ Confirmar último envío** (o descartarlo con *↩ Deshacer último envío* / fijar la base actual con *📌 Fijar base actual*). En modo automático la línea base solo se actualiza si la operación de copiado/exportación tuvo éxito y el modo elegido incluye contenido (nunca en *Solo FileMap*).
 
 #### Pestaña *Binarios*
 
@@ -173,6 +182,8 @@ En la barra inferior, selecciona qué deseas incluir:
 
 Una vez decidido, puedes **"⚡ Generar"** (para verlo en la pestaña *Output*), **"📋 Copiar Output"** (directo al portapapeles, incluso si estás en la pestaña *Preview*) o **"💾 Exportar Archivo"** para guardarlo en tu disco como `.txt` o `.md` según tu configuración.
 
+Con **v1.3.0**, **"⚡ Generar"** muestra exactamente el payload que se enviaría —incluyendo la cabecera `Update (delta since ...)`, etiquetas `[+]`/`[M]`/`[R]` y secciones `<renamed-files>`/`<deleted-files>`— **sin confirmar ni modificar la línea base pendiente**. **"📋 Copiar Output"** y **"💾 Exportar Archivo"** regeneran siempre el contenido antes de enviarlo para no volcar un payload obsoleto, y solo actualizan la línea base si la operación tiene éxito y el modo incluye contenido.
+
 ### 7. Actualizaciones manuales
 
 Abre **Acerca de CodeBlast** y pulsa **"🔄 Buscar actualizaciones"** para consultar la última versión publicada en GitHub. CodeBlast **no realiza peticiones de red automáticas** al iniciar ni al abrir esta ventana: la comprobación solo ocurre cuando lo solicitas. Si hay una versión nueva, aparecerá el botón **"⬇ Ver Release vX.Y.Z"**, que abre únicamente el enlace oficial del repositorio `FrkL81/CodeBlast`.
@@ -189,15 +200,15 @@ dotnet run build_CodeBlast.cs
 
 El script detecta la versión leyendo `<Version>` de `CodeBlast.App/CodeBlast.App.csproj`, ejecuta primero las pruebas en `Release`, publica y empaqueta los dos `.zip` en `artifacts/release/` (incluyendo `CodeBlast.exe`, `LICENSE` y `README.md`) y genera `SHA256SUMS.txt`:
 
-* **`CodeBlast-v1.2.0-win-x64-standalone.zip`** — *Standalone*: incluye el runtime de .NET 10; no requiere instalar nada en el PC de destino (archivo más grande, máxima compatibilidad).
-* **`CodeBlast-v1.2.0-win-x64-framework-dependent.zip`** — *Framework-dependent*: mucho más ligero, pero requiere que el usuario tenga instalado el **Desktop Runtime de .NET 10**.
+* **`CodeBlast-v1.3.0-win-x64-standalone.zip`** — *Standalone*: incluye el runtime de .NET 10; no requiere instalar nada en el PC de destino (archivo más grande, máxima compatibilidad).
+* **`CodeBlast-v1.3.0-win-x64-framework-dependent.zip`** — *Framework-dependent*: mucho más ligero, pero requiere que el usuario tenga instalado el **Desktop Runtime de .NET 10**.
 
 ### Verificación de integridad
 
 Comprueba el hash de un `.zip` con PowerShell:
 
 ```powershell
-Get-FileHash CodeBlast-v1.2.0-win-x64-standalone.zip -Algorithm SHA256
+Get-FileHash CodeBlast-v1.3.0-win-x64-standalone.zip -Algorithm SHA256
 ```
 
 O valida los dos archivos a la vez contra `SHA256SUMS.txt` (en la carpeta `artifacts/release/`):
