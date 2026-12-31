@@ -212,5 +212,59 @@ public class PayloadBuilderTests : IDisposable
         Assert.DoesNotContain("> Binary (image)", markdown);
     }
 
+    [Theory]
+    [InlineData(OutputMode.Both)]
+    [InlineData(OutputMode.ContentOnly)]
+    public async Task BuildAsync_IncludesEmptyFile_AsEmptyBlock(OutputMode mode)
+    {
+        var empty = _folder.CreateFile("src/empty.cs", string.Empty);
+        Assert.Equal(0, new FileInfo(empty).Length);
+        var nodes = new[] { MakeNode(empty, "src/empty.cs") };
+
+        var result = await new PayloadBuilder(mode, "Demo").BuildAsync(nodes);
+
+        Assert.Contains("<file path=\"src/empty.cs\">", result);
+        Assert.Contains("</file>", result);
+        Assert.Equal(mode == OutputMode.Both, result.Contains("Project: Demo"));
+    }
+
+    [Theory]
+    [InlineData(OutputMode.Both)]
+    [InlineData(OutputMode.ContentOnly)]
+    public async Task BuildMarkdownAsync_IncludesEmptyFile_AsEmptyBlock(OutputMode mode)
+    {
+        var empty = _folder.CreateFile("src/empty.cs", string.Empty);
+        Assert.Equal(0, new FileInfo(empty).Length);
+        var nodes = new[] { MakeNode(empty, "src/empty.cs") };
+
+        var result = await new PayloadBuilder(mode, "Demo").BuildMarkdownAsync(nodes);
+
+        Assert.Contains("### src/empty.cs", result);
+        Assert.Contains("```csharp", result);
+        var afterLanguage = result[(result.IndexOf("```csharp", StringComparison.Ordinal) + "```csharp".Length)..];
+        Assert.Contains("```", afterLanguage); // bloque de código cerrado
+        Assert.Equal(mode == OutputMode.Both, result.Contains("## File Map"));
+    }
+
+    [Fact]
+    public async Task MissingFile_IsOmitted_NotEmittedAsEmpty()
+    {
+        var realFile = _folder.CreateFile("src/real.cs", "class Real {}");
+        var missingPath = Path.Combine(_folder.Path, "src", "deleted.cs");
+        var nodes = new[]
+        {
+            MakeNode(realFile, "src/real.cs"),
+            MakeNode(missingPath, "src/deleted.cs")
+        };
+
+        var xmlLike = await new PayloadBuilder(OutputMode.Both, "Demo").BuildAsync(nodes);
+        Assert.DoesNotContain("<file path=\"src/deleted.cs\">", xmlLike);
+        Assert.Contains("<file path=\"src/real.cs\">", xmlLike);
+
+        var markdown = await new PayloadBuilder(OutputMode.Both, "Demo").BuildMarkdownAsync(nodes);
+        Assert.DoesNotContain("### src/deleted.cs", markdown);
+        Assert.Contains("### src/real.cs", markdown);
+    }
+
     public void Dispose() => _folder.Dispose();
 }

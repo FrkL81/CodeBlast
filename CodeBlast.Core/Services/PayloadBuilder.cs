@@ -146,33 +146,49 @@ public class PayloadBuilder
         }
     }
 
-    private async Task<string> BuildContentAsync(IEnumerable<FileNode> nodes, CancellationToken ct)
+    private readonly record struct ContentReadResult(bool Success, string Content);
+
+    /// <summary>Lee todos los nodos conservando la distinción entre lectura exitosa (incluso vacía) y error.</summary>
+    private static async Task<ContentReadResult[]> ReadContentsAsync(IReadOnlyList<FileNode> nodes, CancellationToken ct)
     {
-        var nodeList = nodes.ToList();
-        var results = new string[nodeList.Count];
+        var results = new ContentReadResult[nodes.Count];
 
         await Parallel.ForEachAsync(
-            nodeList.Select((node, i) => (node, i)),
+            nodes.Select((node, i) => (node, i)),
             new ParallelOptions { MaxDegreeOfParallelism = Environment.ProcessorCount, CancellationToken = ct },
             async (item, innerCt) =>
             {
                 try
                 {
-                    results[item.i] = await FileContentReader.ReadTextAsync(item.node.FullPath, innerCt);
+                    var content = await FileContentReader.ReadTextAsync(item.node.FullPath, innerCt);
+                    results[item.i] = new ContentReadResult(true, content);
                 }
-                catch { results[item.i] = string.Empty; }
+                catch
+                {
+                    results[item.i] = new ContentReadResult(false, string.Empty);
+                }
             });
+
+        return results;
+    }
+
+    private async Task<string> BuildContentAsync(IEnumerable<FileNode> nodes, CancellationToken ct)
+    {
+        var nodeList = nodes.ToList();
+        var results = await ReadContentsAsync(nodeList, ct);
 
         var sb = new StringBuilder();
         for (int i = 0; i < nodeList.Count; i++)
         {
-            if (!string.IsNullOrEmpty(results[i]))
-            {
-                sb.AppendLine($"<file path=\"{nodeList[i].RelativePath}\">");
-                sb.AppendLine(results[i]);
-                sb.AppendLine("</file>");
-                sb.AppendLine();
-            }
+            // Un archivo leído correctamente siempre se emite, aunque esté vacío:
+            // así un archivo vaciado sobrescribe su versión anterior en el contexto del LLM.
+            if (!results[i].Success) continue;
+
+            sb.AppendLine($"<file path=\"{nodeList[i].RelativePath}\">");
+            if (!string.IsNullOrEmpty(results[i].Content))
+                sb.AppendLine(results[i].Content);
+            sb.AppendLine("</file>");
+            sb.AppendLine();
         }
         return sb.ToString();
     }
@@ -186,23 +202,11 @@ public class PayloadBuilder
         if (_outputMode != OutputMode.FileMapOnly)
         {
             var contentNodes = mapNodes.Where(n => !n.IsBinary).ToList();
-            var contentResults = new string[contentNodes.Count];
-
-            await Parallel.ForEachAsync(
-                contentNodes.Select((node, i) => (node, i)),
-                new ParallelOptions { MaxDegreeOfParallelism = Environment.ProcessorCount, CancellationToken = ct },
-                async (item, innerCt) =>
-                {
-                    try
-                    {
-                        contentResults[item.i] = await FileContentReader.ReadTextAsync(item.node.FullPath, innerCt);
-                    }
-                    catch { contentResults[item.i] = string.Empty; }
-                });
+            var contentResults = await ReadContentsAsync(contentNodes, ct);
 
             for (int i = 0; i < contentNodes.Count; i++)
             {
-                if (string.IsNullOrEmpty(contentResults[i])) continue;
+                if (!contentResults[i].Success) continue;
 
                 var node = contentNodes[i];
                 var extension = Path.GetExtension(node.Name).TrimStart('.');
@@ -212,7 +216,8 @@ public class PayloadBuilder
                 textSections.AppendLine($"### {node.RelativePath}");
                 textSections.AppendLine();
                 textSections.AppendLine($"```{languageHint}");
-                textSections.AppendLine(contentResults[i]);
+                if (!string.IsNullOrEmpty(contentResults[i].Content))
+                    textSections.AppendLine(contentResults[i].Content);
                 textSections.AppendLine("```");
             }
 
