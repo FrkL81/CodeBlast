@@ -241,14 +241,38 @@
                     </TreeView>
 
                     <StackPanel Grid.Row="2" Orientation="Horizontal" Margin="8" HorizontalAlignment="Center">
-                        <Button Content="☑ Selec. todo" Click="SelectAll_Click"
+                        <Button Content="☑ Todo" Click="SelectAll_Click"
                                 IsEnabled="{Binding IsLoading, Converter={StaticResource InverseBoolConverter}}"
                                 Background="Transparent" Foreground="#9090A8" Padding="8,4" Margin="0,0,4,0"
                                 BorderThickness="1" BorderBrush="#3A3A4A" Cursor="Hand" FontSize="12"/>
-                        <Button Content="☐ Deselec. todo" Click="DeselectAll_Click"
+                        <Button Content="☐ Nada" Click="DeselectAll_Click"
+                                IsEnabled="{Binding IsLoading, Converter={StaticResource InverseBoolConverter}}"
+                                Background="Transparent" Foreground="#9090A8" Padding="8,4" Margin="0,0,4,0"
+                                BorderThickness="1" BorderBrush="#3A3A4A" Cursor="Hand" FontSize="12"/>
+                        <Button Content="Δ Modif." Click="SelectModified_Click"
+                                ToolTip="{Binding DeltaSummaryText}"
+                                IsEnabled="{Binding IsLoading, Converter={StaticResource InverseBoolConverter}}"
+                                Background="Transparent" Foreground="#C8C8D8" Padding="8,4" Margin="0,0,4,0"
+                                BorderThickness="1" BorderBrush="#3A3A4A" Cursor="Hand" FontSize="12"/>
+                        <Button Content="⋯" Click="SnapshotMenu_Click"
+                                ToolTip="Opciones de línea base de cambios"
                                 IsEnabled="{Binding IsLoading, Converter={StaticResource InverseBoolConverter}}"
                                 Background="Transparent" Foreground="#9090A8" Padding="8,4"
-                                BorderThickness="1" BorderBrush="#3A3A4A" Cursor="Hand" FontSize="12"/>
+                                BorderThickness="1" BorderBrush="#3A3A4A" Cursor="Hand" FontSize="12">
+                            <Button.ContextMenu>
+                                <ContextMenu Background="#22222A" BorderBrush="#3A3A4A" Foreground="#E8E8F0">
+                                    <MenuItem Header="✓ Confirmar último envío" Click="ConfirmSnapshot_Click"
+                                              IsEnabled="{Binding HasPendingManifest}"
+                                              Foreground="#E8E8F0" Background="#22222A"/>
+                                    <MenuItem Header="↩ Deshacer último envío" Click="UndoSnapshot_Click"
+                                              IsEnabled="{Binding CanUndoSnapshot}"
+                                              Foreground="#E8E8F0" Background="#22222A"/>
+                                    <MenuItem Header="📌 Fijar base actual" Click="CaptureBaseline_Click"
+                                              IsEnabled="{Binding HasOpenProject}"
+                                              Foreground="#E8E8F0" Background="#22222A"/>
+                                </ContextMenu>
+                            </Button.ContextMenu>
+                        </Button>
                     </StackPanel>
                 </Grid>
             </Border>

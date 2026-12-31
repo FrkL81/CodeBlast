@@ -139,6 +139,19 @@
 
                             <TextBlock Text="Determina si las instrucciones se colocan antes de mostrar el código (ideal para dar contexto general) o al final del archivo (ideal para forzar al modelo a ejecutar acciones inmediatamente)."
                                        Foreground="#9090A8" FontSize="12" TextWrapping="Wrap"/>
+
+                            <TextBlock Text="Línea Base de Cambios"
+                                       Foreground="#E8E8F0" FontSize="16" FontWeight="SemiBold"
+                                       Margin="0,16,0,12"/>
+
+                            <CheckBox x:Name="AutoUpdateSnapshotCheckBox"
+                                      Content="Actualizar línea base automáticamente al copiar o exportar contenido"
+                                      Foreground="#E8E8F0" FontSize="13"
+                                      Margin="0,0,0,4"/>
+
+                            <TextBlock Text="Si se desactiva, la línea base solo se actualizará al pulsar «✓ Confirmar último envío» en el menú ⋯ del árbol, confirmando exactamente lo copiado/exportado."
+                                       Foreground="#9090A8" FontSize="12" TextWrapping="Wrap"
+                                       Margin="28,0,0,8"/>
                         </StackPanel>
                     </ScrollViewer>
                 </TabItem>

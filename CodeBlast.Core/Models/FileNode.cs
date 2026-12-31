@@ -13,6 +13,7 @@ public class FileNode : INotifyPropertyChanged
     private long _sizeBytes;
     private int? _tokenCount;
     private CheckState _checkState = CheckState.Unchecked;
+    private FileChangeStatus _changeStatus = FileChangeStatus.None;
 
     public string Name
     {
@@ -45,6 +46,17 @@ public class FileNode : INotifyPropertyChanged
     }
 
     public bool AllowBinarySelection { get; set; }
+
+    public FileChangeStatus ChangeStatus
+    {
+        get => _changeStatus;
+        set
+        {
+            if (_changeStatus == value) return;
+            _changeStatus = value;
+            OnPropertyChanged(nameof(ChangeStatus));
+        }
+    }
 
     public long SizeBytes
     {

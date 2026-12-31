@@ -58,7 +58,12 @@ public class SettingsService
         var codeBlastPath = Path.Combine(appDataPath, "CodeBlast");
         var projectsPath = Path.Combine(codeBlastPath, "projects");
 
-        var hash = GenerateHash(projectPath);
+        var normalized = Path.GetFullPath(projectPath)
+            .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        if (OperatingSystem.IsWindows())
+            normalized = normalized.ToUpperInvariant();
+
+        var hash = GenerateHash(normalized);
         var projectDir = Path.Combine(projectsPath, hash);
 
         if (!Directory.Exists(projectDir))
@@ -106,6 +111,7 @@ public class AppSettings
     public bool RespectCodeBlastIgnore { get; set; } = true;
     public bool IncludeBinariesInOutput { get; set; } = false;
     public bool TreatSvgAsBinary { get; set; } = false;
+    public bool AutoUpdateSnapshot { get; set; } = true;
     public List<string> GlobalExclusions { get; set; } = new()
     {
         "node_modules/", ".git/", "bin/", "obj/", "dist/", "build/", ".vs/", 

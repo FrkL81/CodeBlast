@@ -117,6 +117,7 @@ public partial class MainWindow : Window
             _viewModel.RespectCodeBlastIgnore = settingsWindow.RespectCodeBlastIgnore;
             _viewModel.IncludeBinariesInOutput = settingsWindow.IncludeBinariesInOutput;
             _viewModel.TreatSvgAsBinary = settingsWindow.TreatSvgAsBinary;
+            _viewModel.AutoUpdateSnapshot = settingsWindow.AutoUpdateSnapshot;
 
             if (settingsWindow.RequiresRescan && !string.IsNullOrEmpty(_viewModel.ProjectPath))
             {
@@ -233,29 +234,83 @@ public partial class MainWindow : Window
             await _viewModel.DeselectAllAsync();
     }
 
+    private async void SelectModified_Click(object sender, RoutedEventArgs e)
+    {
+        if (_viewModel == null) return;
+        if (!await _viewModel.SelectModifiedAsync())
+        {
+            WPFMessageBox.Show(
+                "Aún no hay una línea base de cambios. Copia o exporta contenido una primera vez, o pulsa «📌 Fijar base actual» en el menú ⋯.",
+                "CodeBlast", WPFMessageBoxButton.OK, WPFMessageBoxImage.Information);
+        }
+    }
+
+    private void SnapshotMenu_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is System.Windows.Controls.Button btn && btn.ContextMenu != null)
+        {
+            btn.ContextMenu.PlacementTarget = btn;
+            btn.ContextMenu.IsOpen = true;
+        }
+    }
+
+    private async void ConfirmSnapshot_Click(object sender, RoutedEventArgs e)
+    {
+        if (_viewModel != null)
+            await _viewModel.CommitPendingManifestAsync();
+    }
+
+    private async void UndoSnapshot_Click(object sender, RoutedEventArgs e)
+    {
+        if (_viewModel == null) return;
+        if (await _viewModel.UndoLastSnapshotAsync())
+        {
+            WPFMessageBox.Show("Se restauró la línea base anterior.", "CodeBlast",
+                WPFMessageBoxButton.OK, WPFMessageBoxImage.Information);
+        }
+    }
+
+    private async void CaptureBaseline_Click(object sender, RoutedEventArgs e)
+    {
+        if (_viewModel == null) return;
+        if (await _viewModel.CaptureBaselineFromCurrentDiskAsync())
+        {
+            WPFMessageBox.Show("Línea base fijada con el estado actual del proyecto.", "CodeBlast",
+                WPFMessageBoxButton.OK, WPFMessageBoxImage.Information);
+        }
+    }
+
     private async void GenerateOutput_Click(object sender, RoutedEventArgs e)
     {
         if (_viewModel == null)
             return;
 
         var button = sender as System.Windows.Controls.Button;
+        var originalContent = button?.Content;
         if (button != null) button.IsEnabled = false;
 
-        var mode = GetOutputMode();
-        var payload = await _viewModel.GeneratePayloadAsync(mode);
-
-        _viewModel.OutputText = payload;
-
-        // Cambiar al tab Output automáticamente
-        OutputTab_Click(this, new RoutedEventArgs());
-
-        if (button != null)
+        try
         {
-            button.IsEnabled = true;
-            var originalContent = button.Content;
-            button.Content = "✓ Generado";
-            await Task.Delay(1500);
-            button.Content = originalContent;
+            var mode = GetOutputMode();
+            // Previsualización delta sin tocar el manifiesto pendiente de Copiar/Exportar.
+            await _viewModel.GenerateWithManifestAsync(mode, recordPendingManifest: false);
+
+            // Cambiar al tab Output automáticamente
+            OutputTab_Click(this, new RoutedEventArgs());
+
+            if (button != null)
+            {
+                button.Content = "✓ Generado";
+                await Task.Delay(1500);
+            }
+        }
+        finally
+        {
+            if (button != null)
+            {
+                button.IsEnabled = true;
+                button.Content = originalContent;
+            }
         }
     }
 
@@ -266,6 +321,7 @@ public partial class MainWindow : Window
 
         var button = sender as System.Windows.Controls.Button;
         var originalContent = button?.Content;
+        var mode = GetOutputMode();
 
         try
         {
@@ -275,8 +331,8 @@ public partial class MainWindow : Window
                 button.Content = "⏳ Generando...";
             }
 
-            // Regenerar siempre para no copiar un payload obsoleto tras cambios de selección o archivos.
-            await GenerateOutputInternal();
+            // Regenerar siempre con manifiesto/delta para no copiar un payload obsoleto.
+            await _viewModel.GenerateWithManifestAsync(mode);
 
             try
             {
@@ -288,8 +344,11 @@ public partial class MainWindow : Window
                 WPFMessageBox.Show(
                     "No se pudo acceder al portapapeles. Cierra otras aplicaciones que puedan estar usándolo e inténtalo de nuevo.",
                     "CodeBlast", WPFMessageBoxButton.OK, WPFMessageBoxImage.Warning);
-                return;
+                return; // No confirmar el snapshot si falló el portapapeles
             }
+
+            if (mode != OutputMode.FileMapOnly && _viewModel.AutoUpdateSnapshot)
+                await _viewModel.CommitPendingManifestAsync();
 
             if (button != null)
             {
@@ -353,11 +412,15 @@ public partial class MainWindow : Window
                     button.Content = "⏳ Exportando...";
                 }
 
-                // Regenerar siempre para no exportar un payload obsoleto.
-                await GenerateOutputInternal();
+                // Regenerar siempre con manifiesto/delta para no exportar un payload obsoleto.
+                var mode = GetOutputMode();
+                await _viewModel.GenerateWithManifestAsync(mode);
 
                 var exportService = new CodeBlast.Core.Services.ExportService();
                 await exportService.ExportToFileAsync(_viewModel.OutputText, saveDialog.FileName);
+
+                if (mode != OutputMode.FileMapOnly && _viewModel.AutoUpdateSnapshot)
+                    await _viewModel.CommitPendingManifestAsync();
 
                 WPFMessageBox.Show($"Archivo exportado correctamente como .{ext}", "CodeBlast",
                     WPFMessageBoxButton.OK, WPFMessageBoxImage.Information);

@@ -13,6 +13,7 @@ public partial class SettingsWindow : Window
     public bool RespectCodeBlastIgnore { get; private set; }
     public bool IncludeBinariesInOutput { get; private set; }
     public bool TreatSvgAsBinary { get; private set; }
+    public bool AutoUpdateSnapshot { get; private set; }
     public bool RequiresRescan { get; private set; }
 
     public SettingsWindow(bool currentRespectGitIgnore, bool currentRespectCodeBlastIgnore, string projectPath)
@@ -41,6 +42,9 @@ public partial class SettingsWindow : Window
         // NUEVO: Cargar posición del prompt
         PosBottomRadio.IsChecked = _settings.PromptInjectionPosition == "Bottom";
         PosTopRadio.IsChecked = _settings.PromptInjectionPosition != "Bottom";
+
+        AutoUpdateSnapshot = _settings.AutoUpdateSnapshot;
+        AutoUpdateSnapshotCheckBox.IsChecked = AutoUpdateSnapshot;
 
         // Deshabilitar el botón si no hay un proyecto abierto
         if (string.IsNullOrEmpty(_projectPath))
@@ -110,6 +114,10 @@ public partial class SettingsWindow : Window
 
         // NUEVO: Guardar posición del prompt
         _settings.PromptInjectionPosition = PosBottomRadio.IsChecked == true ? "Bottom" : "Top";
+
+        // El modo automático/manual del snapshot no exige rescan.
+        AutoUpdateSnapshot = AutoUpdateSnapshotCheckBox.IsChecked == true;
+        _settings.AutoUpdateSnapshot = AutoUpdateSnapshot;
 
         _settingsService.SaveSettings(_settings);
         
