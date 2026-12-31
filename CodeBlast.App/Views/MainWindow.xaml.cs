@@ -264,21 +264,46 @@ public partial class MainWindow : Window
         if (_viewModel == null)
             return;
 
-        // Si no hay output generado, generar primero
-        if (string.IsNullOrEmpty(_viewModel.OutputText) || _viewModel.OutputText == "El output generado aparecerá aquí")
-        {
-            await GenerateOutputInternal();
-        }
-
-        System.Windows.Clipboard.SetText(_viewModel.OutputText);
-
         var button = sender as System.Windows.Controls.Button;
-        if (button != null)
+        var originalContent = button?.Content;
+
+        try
         {
-            var originalContent = button.Content;
-            button.Content = "✓ Copiado";
-            await Task.Delay(1500);
-            button.Content = originalContent;
+            if (button != null)
+            {
+                button.IsEnabled = false;
+                button.Content = "⏳ Generando...";
+            }
+
+            // Regenerar siempre para no copiar un payload obsoleto tras cambios de selección o archivos.
+            await GenerateOutputInternal();
+
+            try
+            {
+                System.Windows.Clipboard.SetText(_viewModel.OutputText);
+            }
+            catch (System.Runtime.InteropServices.ExternalException ex)
+            {
+                Logger.LogError("No se pudo escribir en el portapapeles", ex);
+                WPFMessageBox.Show(
+                    "No se pudo acceder al portapapeles. Cierra otras aplicaciones que puedan estar usándolo e inténtalo de nuevo.",
+                    "CodeBlast", WPFMessageBoxButton.OK, WPFMessageBoxImage.Warning);
+                return;
+            }
+
+            if (button != null)
+            {
+                button.Content = "✓ Copiado";
+                await Task.Delay(1500);
+            }
+        }
+        finally
+        {
+            if (button != null)
+            {
+                button.IsEnabled = true;
+                button.Content = originalContent;
+            }
         }
     }
 
@@ -317,16 +342,34 @@ public partial class MainWindow : Window
 
         if (saveDialog.ShowDialog() == WinFormsDialog.OK)
         {
-            if (string.IsNullOrEmpty(_viewModel.OutputText) || _viewModel.OutputText.Contains("aparecerá aquí"))
+            var button = sender as System.Windows.Controls.Button;
+            var originalContent = button?.Content;
+
+            try
             {
+                if (button != null)
+                {
+                    button.IsEnabled = false;
+                    button.Content = "⏳ Exportando...";
+                }
+
+                // Regenerar siempre para no exportar un payload obsoleto.
                 await GenerateOutputInternal();
+
+                var exportService = new CodeBlast.Core.Services.ExportService();
+                await exportService.ExportToFileAsync(_viewModel.OutputText, saveDialog.FileName);
+
+                WPFMessageBox.Show($"Archivo exportado correctamente como .{ext}", "CodeBlast",
+                    WPFMessageBoxButton.OK, WPFMessageBoxImage.Information);
             }
-
-            var exportService = new CodeBlast.Core.Services.ExportService();
-            await exportService.ExportToFileAsync(_viewModel.OutputText, saveDialog.FileName);
-
-            WPFMessageBox.Show($"Archivo exportado correctamente como .{ext}", "CodeBlast",
-                WPFMessageBoxButton.OK, WPFMessageBoxImage.Information);
+            finally
+            {
+                if (button != null)
+                {
+                    button.IsEnabled = true;
+                    button.Content = originalContent;
+                }
+            }
         }
     }
 

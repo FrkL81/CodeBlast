@@ -643,8 +643,10 @@ public class MainViewModel : INotifyPropertyChanged
             return payload;
         }
 
-        // 3. Procesar e inyectar el prompt
-        var processedPrompt = ProcessPromptTemplate(SelectedPrompt.Content, selectedNodes.Count, RawTokenCount);
+        // 3. Procesar e inyectar el prompt con la cuenta real actual de selectedNodes
+        // (sin depender de RawTokenCount, que puede estar desfasado si aún no terminó el debounce).
+        var currentRawTokens = await CalculateCurrentRawTokenCountAsync(selectedNodes);
+        var processedPrompt = ProcessPromptTemplate(SelectedPrompt.Content, selectedNodes.Count, currentRawTokens);
         
         if (settings.PromptInjectionPosition == "Bottom")
         {
@@ -654,6 +656,40 @@ public class MainViewModel : INotifyPropertyChanged
         {
             return $"{processedPrompt}\n\n{payload}";
         }
+    }
+
+    /// <summary>Calcula en el momento la suma de tokens de contenido de los nodos seleccionados.</summary>
+    private async Task<int> CalculateCurrentRawTokenCountAsync(List<FileNode> selectedNodes)
+    {
+        int totalRawTokens = 0;
+        await Parallel.ForEachAsync(
+            selectedNodes,
+            new ParallelOptions { MaxDegreeOfParallelism = Environment.ProcessorCount * 2 },
+            async (node, ct) =>
+            {
+                if (node.IsBinary) return; // Los binarios nunca aportan tokens de contenido crudo
+
+                var cached = _tokenCache.TryGet(node.FullPath);
+                if (cached.HasValue)
+                {
+                    Interlocked.Add(ref totalRawTokens, cached.Value);
+                    return;
+                }
+
+                try
+                {
+                    var content = await FileContentReader.ReadTextAsync(node.FullPath, ct);
+                    var count = TokenCounter.CountTokens(content);
+                    node.TokenCount = count;
+                    _tokenCache.Set(node.FullPath, count);
+                    Interlocked.Add(ref totalRawTokens, count);
+                }
+                catch
+                {
+                    Interlocked.Add(ref totalRawTokens, node.TokenCount ?? 0);
+                }
+            });
+        return totalRawTokens;
     }
 
     public async Task<string> GenerateMarkdownAsync()
@@ -887,7 +923,8 @@ public class MainViewModel : INotifyPropertyChanged
                 }
             }
 
-            // 2. Limpiar UI temporalmente
+            // 2. Limpiar UI temporalmente (evita mostrar output obsoleto tras el refresco)
+            OutputText = "El output generado aparecerá aquí";
             PreviewText = "Proyecto actualizado. Seleccione un archivo para previsualizar.";
             PreviewFileName = string.Empty;
             PreviewMeta = string.Empty;
