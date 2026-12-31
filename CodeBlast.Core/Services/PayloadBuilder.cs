@@ -4,9 +4,33 @@ using System.IO;
 using System.Linq;
 using System.Security;
 using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
 using CodeBlast.Core.Models;
 
 namespace CodeBlast.Core.Services;
+
+public sealed record SentFileManifestEntry(
+    string RelativePath,
+    long SizeBytes,
+    DateTime LastWriteUtc,
+    string ContentHash,
+    bool IsBinary);
+
+public sealed record DeltaContext(
+    DateTime BaselineCapturedAtUtc,
+    IReadOnlySet<string> AddedPaths,
+    IReadOnlySet<string> ModifiedPaths,
+    IReadOnlyList<string> DeletedPaths,
+    IReadOnlyList<RenamedFileInfo> Renamed,
+    IReadOnlyList<FileNode> AllScannedFiles);
+
+public sealed record PayloadBuildResult(
+    string Payload,
+    IReadOnlyList<SentFileManifestEntry> SentEntries,
+    IReadOnlyList<string> FailedPaths,
+    IReadOnlyList<string> ReportedDeletes,
+    IReadOnlyList<RenamedFileInfo> ReportedRenames);
 
 public class PayloadBuilder
 {
@@ -46,46 +70,70 @@ public class PayloadBuilder
     }
 
     public async Task<string> BuildAsync(IEnumerable<FileNode> selectedNodes, CancellationToken ct = default)
-    {
-        // El mapa incluye todos los archivos seleccionados (incluso binarios), excluyendo solo directorios y excluidos
-        var mapNodes = selectedNodes.Where(n => !n.IsExcluded && !n.IsDirectory).ToList();
-        // El contenido excluye a los binarios
-        var contentNodes = mapNodes.Where(n => !n.IsBinary).ToList();
+        => (await BuildWithManifestAsync(selectedNodes, isMarkdown: false, delta: null, ct)).Payload;
 
-        if (_outputMode == OutputMode.FileMapOnly)
-        {
-            return BuildFileMap(mapNodes);
-        }
-
-        var content = await BuildContentAsync(contentNodes, ct);
-        var binaryBlock = BuildBinaryMetadataBlock(mapNodes, isMarkdown: false);
-        var combined = content + binaryBlock;
-
-        if (_outputMode == OutputMode.ContentOnly)
-        {
-            return combined;
-        }
-
-        return BuildFileMap(mapNodes) + "\n\n" + combined;
-    }
+    public async Task<string> BuildMarkdownAsync(IEnumerable<FileNode> selectedNodes, CancellationToken ct = default)
+        => (await BuildWithManifestAsync(selectedNodes, isMarkdown: true, delta: null, ct)).Payload;
 
     public string BuildFileMap(IEnumerable<FileNode> nodes)
+        => RenderFileMap(nodes.Select(n => (n.RelativePath, string.Empty)), headerLines: null);
+
+    private string BuildDeltaFileMap(DeltaContext delta, HashSet<string> selectedPaths)
+    {
+        var renameTargets = new HashSet<string>(
+            delta.Renamed.Select(r => ProjectSnapshotService.NormalizeRelativePath(r.NewRelativePath)),
+            StringComparer.OrdinalIgnoreCase);
+
+        var items = delta.AllScannedFiles
+            .Where(n => !n.IsExcluded && !n.IsDirectory)
+            .Select(n =>
+            {
+                var rel = ProjectSnapshotService.NormalizeRelativePath(n.RelativePath);
+                return (n.RelativePath, Label: GetDeltaLabel(rel, selectedPaths, delta, renameTargets));
+            });
+
+        var header = $"Update (delta since {delta.BaselineCapturedAtUtc:yyyy-MM-dd HH:mm} UTC) — "
+            + $"{delta.ModifiedPaths.Count} modified, {delta.AddedPaths.Count} new, "
+            + $"{delta.Renamed.Count} renamed, {delta.DeletedPaths.Count} deleted";
+
+        return RenderFileMap(items, headerLines: new[] { header });
+    }
+
+    private static string GetDeltaLabel(
+        string rel,
+        HashSet<string> selectedPaths,
+        DeltaContext delta,
+        HashSet<string> renameTargets)
+    {
+        if (renameTargets.Contains(rel)) return " [R]";
+        bool isSelected = selectedPaths.Contains(rel);
+        if (delta.AddedPaths.Contains(rel)) return isSelected ? " [+]" : " [+, no incluido]";
+        if (delta.ModifiedPaths.Contains(rel)) return isSelected ? " [M]" : " [M, no incluido]";
+        return string.Empty;
+    }
+
+    private string RenderFileMap(IEnumerable<(string RelativePath, string Label)> items, string[]? headerLines)
     {
         var sb = new StringBuilder();
         sb.AppendLine($"Project: {_projectName}");
         sb.AppendLine($"Generated: {DateTime.Now:yyyy-MM-dd HH:mm:ss}");
+        if (headerLines != null)
+            foreach (var line in headerLines)
+                sb.AppendLine(line);
         sb.AppendLine();
         sb.AppendLine($"{_projectName}\\");
 
-        // Build a tree structure from flat relative paths
-        var nodeList = nodes.ToList();
+        var root = BuildTreeRoot(items);
+        RenderTree(root.Children, sb, prefix: "");
+        return sb.ToString();
+    }
 
-        // Use a case-insensitive dictionary to grouping by directory
-        var root = new TreeEntry(_projectName);
-
-        foreach (var node in nodeList)
+    private static TreeEntry BuildTreeRoot(IEnumerable<(string RelativePath, string Label)> items)
+    {
+        var root = new TreeEntry(string.Empty);
+        foreach (var (relativePath, label) in items)
         {
-            var parts = node.RelativePath.Split(
+            var parts = relativePath.Split(
                 new[] { Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar },
                 StringSplitOptions.RemoveEmptyEntries);
             if (parts.Length == 0) continue;
@@ -93,11 +141,9 @@ public class PayloadBuilder
             var current = root;
             for (int i = 0; i < parts.Length - 1; i++)
                 current = current.GetOrAddChild(parts[i], isDir: true);
-            current.GetOrAddChild(parts[^1], isDir: false);
+            current.GetOrAddChild(parts[^1], isDir: false).Label = label;
         }
-
-        RenderTree(root.Children, sb, prefix: "");
-        return sb.ToString();
+        return root;
     }
 
     private string BuildBinaryMetadataBlock(List<FileNode> mapNodes, bool isMarkdown)
@@ -122,7 +168,7 @@ public class PayloadBuilder
         {
             var entry = sortedEntries[i];
             bool isLast = i == sortedEntries.Count - 1;
-            sb.AppendLine($"{prefix}{(isLast ? "└── " : "├── ")}{entry.Name}{(entry.IsDir ? "\\" : "")}");
+            sb.AppendLine($"{prefix}{(isLast ? "└── " : "├── ")}{entry.Name}{(entry.IsDir ? "\\" : "")}{entry.Label}");
             if (entry.Children.Count > 0)
                 RenderTree(entry.Children, sb, prefix + (isLast ? "    " : "│   "));
         }
@@ -132,6 +178,7 @@ public class PayloadBuilder
     {
         public string Name { get; }
         public bool IsDir { get; }
+        public string Label { get; set; } = string.Empty;
         public List<TreeEntry> Children { get; } = new();
 
         public TreeEntry(string name, bool isDir = true) { Name = name; IsDir = isDir; }
@@ -172,42 +219,153 @@ public class PayloadBuilder
         return results;
     }
 
-    private async Task<string> BuildContentAsync(IEnumerable<FileNode> nodes, CancellationToken ct)
+    private static SentFileManifestEntry CreateManifestEntry(FileNode node, string rel, string hash, bool isBinary)
     {
-        var nodeList = nodes.ToList();
-        var results = await ReadContentsAsync(nodeList, ct);
-
-        var sb = new StringBuilder();
-        for (int i = 0; i < nodeList.Count; i++)
-        {
-            // Un archivo leído correctamente siempre se emite, aunque esté vacío:
-            // así un archivo vaciado sobrescribe su versión anterior en el contexto del LLM.
-            if (!results[i].Success) continue;
-
-            sb.AppendLine($"<file path=\"{nodeList[i].RelativePath}\">");
-            if (!string.IsNullOrEmpty(results[i].Content))
-                sb.AppendLine(results[i].Content);
-            sb.AppendLine("</file>");
-            sb.AppendLine();
-        }
-        return sb.ToString();
+        var fi = new FileInfo(node.FullPath);
+        return new SentFileManifestEntry(
+            rel,
+            fi.Exists ? fi.Length : node.SizeBytes,
+            fi.Exists ? fi.LastWriteTimeUtc : DateTime.UtcNow,
+            hash,
+            isBinary);
     }
 
-    public async Task<string> BuildMarkdownAsync(IEnumerable<FileNode> selectedNodes, CancellationToken ct = default)
+    /// <summary>Construye el payload y el manifiesto exacto de archivos enviados (sin releer disco al confirmar).</summary>
+    public async Task<PayloadBuildResult> BuildWithManifestAsync(
+        IEnumerable<FileNode> selectedNodes,
+        bool isMarkdown,
+        DeltaContext? delta = null,
+        CancellationToken ct = default)
     {
-        var mapNodes = selectedNodes.Where(n => !n.IsExcluded && !n.IsDirectory).ToList();
-        var textSections = new StringBuilder();
-        var binarySection = new StringBuilder();
+        var selectedList = selectedNodes.Where(n => !n.IsExcluded && !n.IsDirectory).ToList();
+        var selectedPaths = new HashSet<string>(
+            selectedList.Select(n => ProjectSnapshotService.NormalizeRelativePath(n.RelativePath)),
+            StringComparer.OrdinalIgnoreCase);
 
+        var renameTargets = delta == null
+            ? new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+            : new HashSet<string>(
+                delta.Renamed.Select(r => ProjectSnapshotService.NormalizeRelativePath(r.NewRelativePath)),
+                StringComparer.OrdinalIgnoreCase);
+
+        // En modo delta, los destinos de renombrado no llevan cuerpo (evita reenviar código idéntico).
+        var contentNodes = selectedList
+            .Where(n => !n.IsBinary && !renameTargets.Contains(ProjectSnapshotService.NormalizeRelativePath(n.RelativePath)))
+            .ToList();
+        var contentResults = await ReadContentsAsync(contentNodes, ct);
+
+        var sentEntries = new List<SentFileManifestEntry>();
+        var failedPaths = new List<string>();
+        for (int i = 0; i < contentNodes.Count; i++)
+        {
+            var node = contentNodes[i];
+            var rel = ProjectSnapshotService.NormalizeRelativePath(node.RelativePath);
+            if (!contentResults[i].Success)
+            {
+                failedPaths.Add(rel);
+                continue;
+            }
+            sentEntries.Add(CreateManifestEntry(node, rel,
+                ProjectSnapshotService.ComputeTextHash(contentResults[i].Content), isBinary: false));
+        }
+
+        if (_includeBinaryMetadata && _outputMode != OutputMode.FileMapOnly)
+        {
+            foreach (var node in selectedList.Where(n => n.IsBinary))
+            {
+                var rel = ProjectSnapshotService.NormalizeRelativePath(node.RelativePath);
+                try
+                {
+                    sentEntries.Add(CreateManifestEntry(node, rel,
+                        await ProjectSnapshotService.ComputeBinaryHash(node.FullPath, ct), isBinary: true));
+                }
+                catch
+                {
+                    failedPaths.Add(rel);
+                }
+            }
+        }
+
+        var reportedDeletes = new List<string>();
+        var reportedRenames = new List<RenamedFileInfo>();
+        if (delta != null && _outputMode != OutputMode.FileMapOnly)
+        {
+            reportedDeletes.AddRange(delta.DeletedPaths);
+            reportedRenames.AddRange(delta.Renamed);
+        }
+
+        var payload = isMarkdown
+            ? BuildMarkdownPayload(selectedList, contentNodes, contentResults, delta, selectedPaths)
+            : BuildXmlPayload(selectedList, contentNodes, contentResults, delta, selectedPaths);
+
+        return new PayloadBuildResult(payload, sentEntries, failedPaths, reportedDeletes, reportedRenames);
+    }
+
+    private string BuildXmlPayload(
+        List<FileNode> mapNodes,
+        List<FileNode> contentNodes,
+        ContentReadResult[] contentResults,
+        DeltaContext? delta,
+        HashSet<string> selectedPaths)
+    {
+        var content = new StringBuilder();
+        for (int i = 0; i < contentNodes.Count; i++)
+        {
+            // Un archivo leído correctamente siempre se emite, aunque esté vacío.
+            if (!contentResults[i].Success) continue;
+            content.AppendLine($"<file path=\"{contentNodes[i].RelativePath}\">");
+            if (!string.IsNullOrEmpty(contentResults[i].Content))
+                content.AppendLine(contentResults[i].Content);
+            content.AppendLine("</file>");
+            content.AppendLine();
+        }
+
+        var combined = new StringBuilder(content.ToString());
+        combined.Append(BuildBinaryMetadataBlock(mapNodes, isMarkdown: false));
+
+        if (delta != null && _outputMode != OutputMode.FileMapOnly)
+        {
+            if (delta.Renamed.Count > 0)
+            {
+                combined.AppendLine("<renamed-files>");
+                foreach (var r in delta.Renamed)
+                    combined.AppendLine($"<rename from=\"{SecurityElement.Escape(r.OldRelativePath)}\" to=\"{SecurityElement.Escape(r.NewRelativePath)}\" />");
+                combined.AppendLine("</renamed-files>");
+            }
+            if (delta.DeletedPaths.Count > 0)
+            {
+                combined.AppendLine("<deleted-files>");
+                foreach (var d in delta.DeletedPaths)
+                    combined.AppendLine($"<file path=\"{SecurityElement.Escape(d)}\" />");
+                combined.AppendLine("</deleted-files>");
+            }
+        }
+
+        var fileMap = _outputMode == OutputMode.ContentOnly
+            ? string.Empty
+            : (delta != null ? BuildDeltaFileMap(delta, selectedPaths) : BuildFileMap(mapNodes));
+
+        return _outputMode switch
+        {
+            OutputMode.FileMapOnly => fileMap,
+            OutputMode.ContentOnly => combined.ToString(),
+            _ => fileMap + "\n\n" + combined.ToString()
+        };
+    }
+
+    private string BuildMarkdownPayload(
+        List<FileNode> mapNodes,
+        List<FileNode> contentNodes,
+        ContentReadResult[] contentResults,
+        DeltaContext? delta,
+        HashSet<string> selectedPaths)
+    {
+        var textSections = new StringBuilder();
         if (_outputMode != OutputMode.FileMapOnly)
         {
-            var contentNodes = mapNodes.Where(n => !n.IsBinary).ToList();
-            var contentResults = await ReadContentsAsync(contentNodes, ct);
-
             for (int i = 0; i < contentNodes.Count; i++)
             {
                 if (!contentResults[i].Success) continue;
-
                 var node = contentNodes[i];
                 var extension = Path.GetExtension(node.Name).TrimStart('.');
                 var languageHint = GetLanguageHint(extension);
@@ -220,28 +378,50 @@ public class PayloadBuilder
                     textSections.AppendLine(contentResults[i].Content);
                 textSections.AppendLine("```");
             }
-
-            binarySection.Append(BuildBinaryMetadataBlock(mapNodes, isMarkdown: true));
         }
+
+        var binarySection = new StringBuilder();
+        if (_outputMode != OutputMode.FileMapOnly)
+            binarySection.Append(BuildBinaryMetadataBlock(mapNodes, isMarkdown: true));
+
+        var changeSections = new StringBuilder();
+        if (delta != null && _outputMode != OutputMode.FileMapOnly)
+        {
+            if (delta.Renamed.Count > 0)
+            {
+                changeSections.AppendLine();
+                changeSections.AppendLine("## Renamed Files");
+                changeSections.AppendLine();
+                foreach (var r in delta.Renamed)
+                    changeSections.AppendLine($"- `{r.OldRelativePath}` → `{r.NewRelativePath}`");
+            }
+            if (delta.DeletedPaths.Count > 0)
+            {
+                changeSections.AppendLine();
+                changeSections.AppendLine("## Deleted Files");
+                changeSections.AppendLine();
+                foreach (var d in delta.DeletedPaths)
+                    changeSections.AppendLine($"- `{d}`");
+            }
+        }
+
+        var body = textSections.ToString() + binarySection.ToString() + changeSections.ToString();
 
         if (_outputMode == OutputMode.ContentOnly)
-        {
-            return (textSections.ToString() + binarySection.ToString()).TrimStart('\r', '\n');
-        }
+            return body.TrimStart('\r', '\n');
 
         var sb = new StringBuilder();
         sb.AppendLine("## File Map");
         sb.AppendLine();
         sb.AppendLine("```");
-        sb.Append(BuildFileMap(mapNodes));
+        sb.Append(delta != null ? BuildDeltaFileMap(delta, selectedPaths) : BuildFileMap(mapNodes));
         sb.AppendLine("```");
         sb.AppendLine();
 
-        if (_outputMode == OutputMode.Both && (textSections.Length > 0 || binarySection.Length > 0))
+        if (_outputMode == OutputMode.Both && body.Length > 0)
         {
             sb.AppendLine("## Files");
-            sb.Append(textSections);
-            sb.Append(binarySection);
+            sb.Append(body);
         }
 
         return sb.ToString();

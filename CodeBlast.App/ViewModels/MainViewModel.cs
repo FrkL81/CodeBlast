@@ -4,6 +4,7 @@ using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.IO;
 using System.Linq;
+using System.Text;
 using System.Threading.Tasks;
 using CodeBlast.Core.Collections;
 using CodeBlast.Core.Models;
@@ -47,6 +48,34 @@ public class MainViewModel : INotifyPropertyChanged
     private readonly object _selectedNodesLock = new(); 
     private readonly TokenCache _tokenCache = new();
     private CancellationTokenSource _tokenCts = new();
+    private readonly ProjectSnapshotService _snapshotService = new();
+    private ProjectSnapshot? _currentSnapshot;
+    private SnapshotDiffResult? _lastDiff;
+    private PendingSnapshotManifest? _pendingManifest;
+    private bool _autoUpdateSnapshot = true;
+    private string _deltaSummaryText = "Sin línea base aún: copia o exporta contenido para fijar el punto cero.";
+
+    public bool HasOpenProject => !string.IsNullOrEmpty(ProjectPath);
+    public bool HasBaseline => _currentSnapshot != null;
+    public bool HasPendingManifest => _pendingManifest != null;
+    public bool CanUndoSnapshot => HasBaseline && _snapshotService.CanUndo();
+    public string DeltaSummaryText => _deltaSummaryText;
+
+    public bool AutoUpdateSnapshot
+    {
+        get => _autoUpdateSnapshot;
+        set { _autoUpdateSnapshot = value; OnPropertyChanged(nameof(AutoUpdateSnapshot)); }
+    }
+
+    private void NotifySnapshotStateChanged()
+    {
+        OnPropertyChanged(nameof(HasOpenProject));
+        OnPropertyChanged(nameof(HasBaseline));
+        OnPropertyChanged(nameof(HasPendingManifest));
+        OnPropertyChanged(nameof(CanUndoSnapshot));
+        OnPropertyChanged(nameof(DeltaSummaryText));
+        OnPropertyChanged(nameof(AutoUpdateSnapshot));
+    }
 
     public BulkObservableCollection<FileNode> RootNodes
     {
@@ -57,7 +86,7 @@ public class MainViewModel : INotifyPropertyChanged
     public string ProjectPath
     {
         get => _projectPath;
-        set { _projectPath = value; OnPropertyChanged(nameof(ProjectPath)); }
+        set { _projectPath = value; OnPropertyChanged(nameof(ProjectPath)); OnPropertyChanged(nameof(HasOpenProject)); }
     }
 
     public int SelectedFileCount
@@ -171,6 +200,7 @@ public class MainViewModel : INotifyPropertyChanged
         _respectCodeBlastIgnore = settings.RespectCodeBlastIgnore;
         _includeBinariesInOutput = settings.IncludeBinariesInOutput;
         _treatSvgAsBinary = settings.TreatSvgAsBinary;
+        _autoUpdateSnapshot = settings.AutoUpdateSnapshot;
         _exclusionEngine.SetRespectGitIgnore(_respectGitIgnore);
         _exclusionEngine.SetRespectCodeBlastIgnore(_respectCodeBlastIgnore);
 
@@ -229,6 +259,13 @@ public class MainViewModel : INotifyPropertyChanged
         try
         {
             Logger.Log($"Opening folder: {folderPath}");
+            if (!string.Equals(ProjectPath, folderPath, StringComparison.OrdinalIgnoreCase))
+            {
+                _pendingManifest = null;
+                _currentSnapshot = null;
+                _lastDiff = null;
+                NotifySnapshotStateChanged();
+            }
             IsLoading = true;
             // NUEVO: Limpiar paneles
             OutputText = "El output generado aparecerá aquí";
@@ -277,7 +314,10 @@ public class MainViewModel : INotifyPropertyChanged
             // Seleccionar todos los archivos automáticamente (en background)
             await Task.Run(() => SetAllNodesCheckState(RootNodes, CoreCheckState.Checked));
             Logger.Log($"All nodes check state set to Checked. Selected index size: {_selectedNodes.Count}");
-            
+
+            // Cargar línea base y calcular diff para etiquetar ChangeStatus
+            await LoadSnapshotAndApplyDiffAsync(FlattenNodes(RootNodes).ToList());
+
             // Calcular tokens
             ScheduleTokenRecalculation();
             Logger.Log("Token recalculation scheduled.");
@@ -704,6 +744,260 @@ public class MainViewModel : INotifyPropertyChanged
         return await builder.BuildMarkdownAsync(selectedNodes);
     }
 
+    private static IEnumerable<FileNode> FlattenNodes(IEnumerable<FileNode> nodes)
+    {
+        foreach (var node in nodes)
+        {
+            yield return node;
+            if (node.IsDirectory)
+                foreach (var child in FlattenNodes(node.Children))
+                    yield return child;
+        }
+    }
+
+    private void UpdateDeltaSummaryText()
+    {
+        if (_lastDiff == null || !_lastDiff.HasBaseline)
+        {
+            _deltaSummaryText = "Sin línea base aún: copia o exporta contenido para fijar el punto cero.";
+            return;
+        }
+        _deltaSummaryText = $"Cambios desde {_lastDiff.BaselineCapturedAtUtc:yyyy-MM-dd HH:mm} UTC: "
+            + $"{_lastDiff.ModifiedPaths.Count} modificados, {_lastDiff.AddedPaths.Count} nuevos, "
+            + $"{_lastDiff.Renamed.Count} renombrados, {_lastDiff.DeletedPaths.Count} eliminados";
+    }
+
+    private static void ApplyChangeStatuses(IEnumerable<FileNode> allNodes, SnapshotDiffResult diff)
+    {
+        var added = new HashSet<string>(diff.AddedPaths, StringComparer.OrdinalIgnoreCase);
+        var modified = new HashSet<string>(diff.ModifiedPaths, StringComparer.OrdinalIgnoreCase);
+        var unchanged = new HashSet<string>(diff.UnchangedPaths, StringComparer.OrdinalIgnoreCase);
+        var knownUnsent = new HashSet<string>(diff.KnownUnsentPaths, StringComparer.OrdinalIgnoreCase);
+
+        foreach (var node in allNodes)
+        {
+            if (node.IsDirectory || node.IsExcluded) continue;
+            var rel = ProjectSnapshotService.NormalizeRelativePath(node.RelativePath);
+            if (!diff.HasBaseline) node.ChangeStatus = FileChangeStatus.None;
+            else if (added.Contains(rel)) node.ChangeStatus = FileChangeStatus.Added;
+            else if (modified.Contains(rel)) node.ChangeStatus = FileChangeStatus.Modified;
+            else if (unchanged.Contains(rel)) node.ChangeStatus = FileChangeStatus.Unchanged;
+            else if (knownUnsent.Contains(rel)) node.ChangeStatus = FileChangeStatus.KnownUnsent;
+            else node.ChangeStatus = FileChangeStatus.None;
+        }
+    }
+
+    private async Task LoadSnapshotAndApplyDiffAsync(IReadOnlyList<FileNode> allNodes)
+    {
+        if (string.IsNullOrEmpty(ProjectPath)) return;
+        _snapshotService.SetProject(ProjectPath);
+        _currentSnapshot = await _snapshotService.LoadAsync();
+        _lastDiff = await _snapshotService.CompareAsync(ProjectPath, allNodes, _currentSnapshot);
+        ApplyChangeStatuses(allNodes, _lastDiff);
+        UpdateDeltaSummaryText();
+        NotifySnapshotStateChanged();
+    }
+
+    private async Task RecomputeDiffAsync()
+    {
+        if (string.IsNullOrEmpty(ProjectPath)) return;
+        var allNodes = FlattenNodes(RootNodes).ToList();
+        _lastDiff = await _snapshotService.CompareAsync(ProjectPath, allNodes, _currentSnapshot);
+        ApplyChangeStatuses(allNodes, _lastDiff);
+        UpdateDeltaSummaryText();
+        NotifySnapshotStateChanged();
+    }
+
+    /// <summary>Desmarca todo y selecciona únicamente archivos nuevos o modificados (no destinos de renombrado).</summary>
+    public async Task<bool> SelectModifiedAsync()
+    {
+        if (!HasBaseline) return false;
+
+        IsLoading = true;
+        try
+        {
+            // Re-escanear el proyecto sin resetear la selección a todo
+            await RefreshProjectAsync();
+
+            var added = new HashSet<string>(_lastDiff?.AddedPaths ?? new List<string>(), StringComparer.OrdinalIgnoreCase);
+            var modified = new HashSet<string>(_lastDiff?.ModifiedPaths ?? new List<string>(), StringComparer.OrdinalIgnoreCase);
+
+            await Task.Run(() => SetAllNodesCheckState(RootNodes, CoreCheckState.Unchecked));
+            await Task.Run(() =>
+            {
+                foreach (var node in FlattenNodes(RootNodes))
+                {
+                    if (node.IsDirectory || node.IsExcluded) continue;
+                    var rel = ProjectSnapshotService.NormalizeRelativePath(node.RelativePath);
+                    if ((added.Contains(rel) || modified.Contains(rel))
+                        && (!node.IsBinary || node.AllowBinarySelection))
+                    {
+                        node.CheckState = CoreCheckState.Checked;
+                    }
+                }
+            });
+
+            await CalculateTokensAsync();
+            return true;
+        }
+        finally
+        {
+            IsLoading = false;
+        }
+    }
+
+    /// <summary>Genera el payload (con delta si hay línea base) y prepara el manifiesto pendiente de confirmación.</summary>
+    public async Task<PayloadBuildResult> GenerateWithManifestAsync(OutputMode mode)
+    {
+        List<FileNode> selectedNodes;
+        lock (_selectedNodesLock) { selectedNodes = _selectedNodes.ToList(); }
+
+        var projectName = string.IsNullOrEmpty(ProjectPath) ? "Unknown" : Path.GetFileName(ProjectPath);
+        var settings = _settingsService.LoadSettings();
+        var builder = new PayloadBuilder(mode, projectName, settings.IncludeBinariesInOutput);
+        bool isMarkdown = settings.OutputFormat.Equals("Markdown", StringComparison.OrdinalIgnoreCase);
+
+        DeltaContext? delta = null;
+        if (HasBaseline && _lastDiff != null && _lastDiff.HasBaseline)
+        {
+            bool hasChanges = _lastDiff.AddedPaths.Count > 0
+                || _lastDiff.ModifiedPaths.Count > 0
+                || _lastDiff.DeletedPaths.Count > 0
+                || _lastDiff.Renamed.Count > 0;
+            if (hasChanges)
+            {
+                delta = new DeltaContext(
+                    _lastDiff.BaselineCapturedAtUtc ?? DateTime.UtcNow,
+                    new HashSet<string>(_lastDiff.AddedPaths, StringComparer.OrdinalIgnoreCase),
+                    new HashSet<string>(_lastDiff.ModifiedPaths, StringComparer.OrdinalIgnoreCase),
+                    _lastDiff.DeletedPaths,
+                    _lastDiff.Renamed,
+                    FlattenNodes(RootNodes).ToList());
+            }
+        }
+
+        var result = await builder.BuildWithManifestAsync(selectedNodes, isMarkdown, delta);
+
+        var payload = result.Payload;
+        if (SelectedPrompt != null && !string.IsNullOrWhiteSpace(SelectedPrompt.Content))
+        {
+            var currentRawTokens = await CalculateCurrentRawTokenCountAsync(selectedNodes);
+            var processedPrompt = ProcessPromptTemplate(SelectedPrompt.Content, selectedNodes.Count, currentRawTokens);
+            payload = settings.PromptInjectionPosition == "Bottom"
+                ? $"{payload}\n\n{processedPrompt}"
+                : $"{processedPrompt}\n\n{payload}";
+        }
+        OutputText = payload;
+
+        if (mode != OutputMode.FileMapOnly)
+        {
+            var sentPaths = new HashSet<string>(
+                result.SentEntries.Select(e => e.RelativePath), StringComparer.OrdinalIgnoreCase);
+            var unselectedNew = new List<SnapshotFileEntry>();
+            foreach (var node in FlattenNodes(RootNodes))
+            {
+                if (node.IsDirectory || node.IsExcluded) continue;
+                var rel = ProjectSnapshotService.NormalizeRelativePath(node.RelativePath);
+                if (sentPaths.Contains(rel)) continue;
+                // Nunca degradar un archivo previamente enviado a WasSent=false.
+                if (_currentSnapshot != null
+                    && _currentSnapshot.Entries.TryGetValue(rel, out var existing)
+                    && existing.WasSent)
+                    continue;
+
+                var fi = new FileInfo(node.FullPath);
+                string hash;
+                if (_currentSnapshot != null
+                    && _currentSnapshot.Entries.TryGetValue(rel, out var prev)
+                    && fi.Exists
+                    && prev.SizeBytes == fi.Length
+                    && Math.Abs((prev.LastWriteUtc - fi.LastWriteTimeUtc).TotalSeconds) < 1)
+                {
+                    hash = prev.ContentHash;
+                }
+                else
+                {
+                    try { hash = await ProjectSnapshotService.ComputeContentHashAsync(node.FullPath, node.IsBinary); }
+                    catch { continue; }
+                }
+                unselectedNew.Add(new SnapshotFileEntry(rel,
+                    fi.Exists ? fi.Length : node.SizeBytes,
+                    fi.Exists ? fi.LastWriteTimeUtc : DateTime.UtcNow,
+                    hash, node.IsBinary, false));
+            }
+
+            _pendingManifest = new PendingSnapshotManifest(
+                result.SentEntries, unselectedNew, result.ReportedDeletes, result.ReportedRenames);
+        }
+        else
+        {
+            _pendingManifest = null;
+        }
+
+        NotifySnapshotStateChanged();
+        return result;
+    }
+
+    /// <summary>Confirma exactamente lo copiado/exportado (en modo manual, no el estado actual del disco).</summary>
+    public async Task<bool> CommitPendingManifestAsync()
+    {
+        var manifest = _pendingManifest;
+        if (manifest == null || string.IsNullOrEmpty(ProjectPath)) return false;
+
+        _snapshotService.SetProject(ProjectPath);
+        var merged = _snapshotService.BuildMergedSnapshot(_currentSnapshot, manifest, ProjectPath);
+        await _snapshotService.SaveAsync(merged);
+        _currentSnapshot = merged;
+        _pendingManifest = null;
+        await RecomputeDiffAsync();
+        return true;
+    }
+
+    public async Task<bool> UndoLastSnapshotAsync()
+    {
+        if (!CanUndoSnapshot) return false;
+        if (!_snapshotService.UndoLastCommit()) return false;
+        _snapshotService.SetProject(ProjectPath);
+        _currentSnapshot = await _snapshotService.LoadAsync();
+        _pendingManifest = null;
+        await RecomputeDiffAsync();
+        return true;
+    }
+
+    /// <summary>Fija explícitamente como punto cero todos los archivos escaneados actuales (WasSent = true).</summary>
+    public async Task<bool> CaptureBaselineFromCurrentDiskAsync()
+    {
+        if (string.IsNullOrEmpty(ProjectPath)) return false;
+        _snapshotService.SetProject(ProjectPath);
+
+        var allNodes = FlattenNodes(RootNodes).Where(n => !n.IsDirectory && !n.IsExcluded).ToList();
+        var sent = new List<SentFileManifestEntry>();
+        foreach (var node in allNodes)
+        {
+            string hash;
+            try { hash = await ProjectSnapshotService.ComputeContentHashAsync(node.FullPath, node.IsBinary); }
+            catch { continue; }
+            var fi = new FileInfo(node.FullPath);
+            sent.Add(new SentFileManifestEntry(
+                ProjectSnapshotService.NormalizeRelativePath(node.RelativePath),
+                fi.Exists ? fi.Length : node.SizeBytes,
+                fi.Exists ? fi.LastWriteTimeUtc : DateTime.UtcNow,
+                hash,
+                node.IsBinary));
+        }
+
+        var manifest = new PendingSnapshotManifest(sent,
+            Array.Empty<SnapshotFileEntry>(),
+            Array.Empty<string>(),
+            Array.Empty<RenamedFileInfo>());
+        var snapshot = _snapshotService.BuildMergedSnapshot(null, manifest, ProjectPath);
+        await _snapshotService.SaveAsync(snapshot);
+        _currentSnapshot = snapshot;
+        _pendingManifest = null;
+        await RecomputeDiffAsync();
+        return true;
+    }
+
     public async Task SetPreviewFileAsync(FileNode node)
     {
         if (node == null)
@@ -778,13 +1072,62 @@ public class MainViewModel : INotifyPropertyChanged
             selectedNodes = _selectedNodes.ToList(); 
         }
 
-        // Sin proyecto o sin archivos seleccionados: contadores a 0 (no mostrar tokens del prompt)
+        // Sin proyecto o sin archivos seleccionados: contadores a 0,
+        // salvo que haya bloques de borrados/renombrados pendientes en el payload delta.
         if (string.IsNullOrEmpty(ProjectPath) || selectedNodes.Count == 0)
         {
             RawTokenCount = 0;
             SelectedFileCount = 0;
-            OutputTokenCount = 0;
-            Logger.Log("Zero files selected or no project. Token counters reset to 0.", "DEBUG");
+            bool hasChangeBlocks = !string.IsNullOrEmpty(ProjectPath)
+                && CurrentOutputMode != OutputMode.FileMapOnly
+                && _lastDiff != null && _lastDiff.HasBaseline
+                && (_lastDiff.DeletedPaths.Count > 0 || _lastDiff.Renamed.Count > 0);
+            if (!hasChangeBlocks)
+            {
+                OutputTokenCount = 0;
+                Logger.Log("Zero files selected or no project. Token counters reset to 0.", "DEBUG");
+                return;
+            }
+
+            var settingsDelta = _settingsService.LoadSettings();
+            bool mdDelta = settingsDelta.OutputFormat.Equals("Markdown", StringComparison.OrdinalIgnoreCase);
+            var changeSb = new StringBuilder();
+            if (mdDelta)
+            {
+                if (_lastDiff!.Renamed.Count > 0)
+                {
+                    changeSb.AppendLine("## Renamed Files");
+                    foreach (var r in _lastDiff.Renamed)
+                        changeSb.AppendLine($"- `{r.OldRelativePath}` → `{r.NewRelativePath}`");
+                }
+                if (_lastDiff.DeletedPaths.Count > 0)
+                {
+                    changeSb.AppendLine("## Deleted Files");
+                    foreach (var d in _lastDiff.DeletedPaths)
+                        changeSb.AppendLine($"- `{d}`");
+                }
+            }
+            else
+            {
+                if (_lastDiff!.Renamed.Count > 0)
+                {
+                    changeSb.AppendLine("<renamed-files>");
+                    foreach (var r in _lastDiff.Renamed)
+                        changeSb.AppendLine($"<rename from=\"{r.OldRelativePath}\" to=\"{r.NewRelativePath}\" />");
+                    changeSb.AppendLine("</renamed-files>");
+                }
+                if (_lastDiff.DeletedPaths.Count > 0)
+                {
+                    changeSb.AppendLine("<deleted-files>");
+                    foreach (var d in _lastDiff.DeletedPaths)
+                        changeSb.AppendLine($"<file path=\"{d}\" />");
+                    changeSb.AppendLine("</deleted-files>");
+                }
+            }
+            int promptTokensDelta = SelectedPrompt != null && !string.IsNullOrWhiteSpace(SelectedPrompt.Content)
+                ? TokenCounter.CountTokens(ProcessPromptTemplate(SelectedPrompt.Content, 0, 0) + "\n\n")
+                : 0;
+            OutputTokenCount = TokenCounter.CountTokens(changeSb.ToString()) + promptTokensDelta;
             return;
         }
 
@@ -960,7 +1303,10 @@ public class MainViewModel : INotifyPropertyChanged
             // 4. Restaurar selección anterior
             await Task.Run(() => RestoreSelection(RootNodes, selectedPaths));
 
-            // 5. Relanzar verificaciones y cálculos
+            // 5. Recargar línea base y reaplicar estados de cambio
+            await LoadSnapshotAndApplyDiffAsync(FlattenNodes(RootNodes).ToList());
+
+            // 6. Relanzar verificaciones y cálculos
             ScheduleTokenRecalculation();
             _ = Task.Run(() => VerifyUnknownBinaryFilesAsync(nodes));
 
